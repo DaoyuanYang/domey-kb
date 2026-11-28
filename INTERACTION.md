@@ -16,18 +16,22 @@
   HTTP 200 + payload 内状态字段，绝不 500。
 - 安全：单用户本地工具无鉴权，但强制绑 `127.0.0.1`，写端点校验 Host + Origin。
 
-## 1. 信息架构（六视图，hash 路由）
+## 1. 信息架构（七视图，hash 路由）
 
-布局：左侧导航 + 主内容区；顶部状态条（上次扫描时间、watch 状态、能力徽章）。
+布局：左侧导航 + 主内容区；顶部状态条（上次扫描时间、watch 状态、能力徽章、
+主题切换、立即扫描）。主题：`prefers-color-scheme` 跟随系统 + 顶栏按钮手动覆盖
+（`localStorage.kb-theme`，head 内联脚本防闪白）。资源路径全部相对（`assets/…`），
+兼容子路径部署。加载态用骨架屏；空态一律带一行引导 + CTA。
 
 | # | 视图 | 路由 | 元素 | 数据来源 |
 |---|------|------|------|----------|
-| 1 | Dashboard | `#/dashboard` | 计数卡（文件/单元三层/产物/扫描次数）、能力徽章（llm/embedding/fts5）、上次扫描摘要、最近扫描列表、「立即扫描」按钮、回填提示条 | `GET /api/status`、`GET /api/scans`、`POST /api/scan` |
-| 2 | 结构树 | `#/browse` | 左：文件树（目录 → md，懒加载）；右：选中文件的单元列表（doc/section/paragraph 分层缩进），点单元进详情 | `GET /api/files`、`GET /api/units?relpath=` |
-| 3 | 搜索 | `#/search` | 搜索框、模式切换（关键词/语义，未配 embedding 时禁用）、level 过滤、结果列表（level 徽章、`relpath#anchor`、分数、`<mark>` 高亮）、分页 | `GET /api/search` |
-| 4 | 单元详情 | `#/unit/<id>` | 面包屑（文件 → 章节链）、元数据（level/ordinal/hash/时间）、正文轻量 md 渲染、子单元跳转 | `GET /api/unit?id=` |
-| 5 | 问答 | `#/ask` | 输入框、答案区（`[n]` 可点上标）、sources 面板（点击进详情）、降级横幅 | `POST /api/ask` |
-| 6 | 变更报告 | `#/changes` | 四段式（动了什么/为什么动/哪些没动/成本）、leaf `●`/连带 `○`、扫描历史切换 | `GET /api/report?scan=` |
+| 1 | Dashboard | `#/dashboard` | 计数磁贴（文件/单元/派生产物+分配/扫描/累计 LLM 成本）、漂移进度条（ratio/阈值/未分配）、rehash 横幅按钮（pending 时）、能力徽章、最近扫描列表、「立即扫描」、回填提示条 | `GET /api/status`、`GET /api/scans`、`GET /api/cost`、`POST /api/scan`、`POST /api/rehash` |
+| 2 | 结构树 | `#/browse` | 左：桶过滤下拉 + 文件树；右：选中文件的单元列表（分层缩进），点单元进详情 | `GET /api/files`、`GET /api/units?relpath=`、`GET /api/buckets`（过滤） |
+| 3 | 整理 | `#/buckets` | 桶卡片网格（名称/文档数/归类方式徽章/digest 综述/成员列表），成员点击跳浏览 | `GET /api/buckets` |
+| 4 | 搜索 | `#/search` | 搜索框、模式切换（关键词/语义，未配 embedding 时禁用）、level 过滤、结果列表（level 徽章、`relpath#anchor`、分数、`<mark>` 高亮）、分页 | `GET /api/search` |
+| 5 | 单元详情 | `#/unit/<id>` | 面包屑、元数据行、**摘要卡**（摘要 + 标签 chips + 桶徽章 + 归类方式）、正文轻量 md 渲染、子单元跳转 | `GET /api/unit?id=`（summary/assignment） |
+| 6 | 问答 | `#/ask` | 输入框、答案区（`[n]` 可点上标）、sources 面板（点击进详情）、降级横幅 | `POST /api/ask` |
+| 7 | 变更报告 | `#/changes` | 四段式（动了什么/为什么动/哪些没动/成本）、成本段含 LLM 花费 + stages_ms 迷你条 + 漂移状态、leaf `●`/连带 `○`、扫描历史切换 | `GET /api/report?scan=` |
 
 无登录页、无设置页（配置改 `.kb/config.toml` + 环境变量）。
 
@@ -61,6 +65,7 @@ Base：`http://127.0.0.1:8765/api/...`；UTF-8 JSON；
 ```json
 200: {
   "root": "...", "schema_version": 2, "backfill_pending": false,
+  "rehash_pending": false, "last_rehash_at": null,
   "counts": {"files": 4, "units": 52, "units_doc": 4, "units_section": 18,
              "units_paragraph": 30, "products": 0, "assignments": 0, "scans": 7},
   "db_bytes": 151040,

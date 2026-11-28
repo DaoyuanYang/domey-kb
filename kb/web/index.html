@@ -4,7 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>domey KB</title>
-<link rel="stylesheet" href="/assets/style.css">
+<script>
+/* 防闪白：先应用用户选择的主题（localStorage），否则跟随系统 */
+(function () {
+  try {
+    var t = localStorage.getItem("kb-theme");
+    if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+  } catch (e) { /* localStorage 不可用 → 跟随系统 */ }
+})();
+</script>
+<link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
 <div class="app">
@@ -12,6 +21,7 @@
     <div class="brand">domey<span>KB</span></div>
     <a href="#/dashboard" data-nav="dashboard">概览</a>
     <a href="#/browse" data-nav="browse">浏览</a>
+    <a href="#/buckets" data-nav="buckets">整理</a>
     <a href="#/search" data-nav="search">搜索</a>
     <a href="#/ask" data-nav="ask">问答</a>
     <a href="#/changes" data-nav="changes">变更</a>
@@ -21,12 +31,16 @@
     <header class="strip" id="strip">
       <span class="strip-item" id="strip-scan">加载中…</span>
       <span class="chips" id="strip-chips"></span>
+      <button class="btn ghost icon" id="btn-theme" type="button"
+              title="切换主题（深/浅）" aria-label="切换主题">◐</button>
       <button class="btn" id="btn-scan" type="button">立即扫描</button>
     </header>
     <main id="view" tabindex="-1"></main>
   </div>
 </div>
 <div class="toast" id="toast" hidden></div>
-<script src="/assets/app.js"></script>
+<script src="assets/ui.js"></script>
+<script src="assets/views.js"></script>
+<script src="assets/app.js"></script>
 </body>
 </html>

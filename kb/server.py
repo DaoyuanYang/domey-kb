@@ -195,6 +195,8 @@ class KBServer:
             counts = store.counts()
             last = store.last_scan()
             backfill = store.get_meta("content_backfill") == "1"
+            rehash_pending = store.get_meta("rehash_pending") == "1"
+            last_rehash_at = store.get_meta("last_rehash_at")
             db_bytes = store.db_path.stat().st_size if store.db_path.exists() else 0
             engine = SearchEngine(store)
             fts = engine.capabilities()
@@ -222,6 +224,8 @@ class KBServer:
             "root": str(self.root),
             "schema_version": version,
             "backfill_pending": backfill,
+            "rehash_pending": rehash_pending,
+            "last_rehash_at": last_rehash_at,
             "counts": counts,
             "db_bytes": db_bytes,
             "last_scan": last_scan,
