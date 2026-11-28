@@ -1,0 +1,18 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      # 只装 dev extra：anthropic SDK 缺席 → make_llm() 返回 None → 结构性零网络
+      - name: Run tests
+        run: uv run --extra dev pytest

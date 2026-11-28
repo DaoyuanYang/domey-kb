@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>domey KB</title>
+<link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<div class="app">
+  <nav class="side" aria-label="主导航">
+    <div class="brand">domey<span>KB</span></div>
+    <a href="#/dashboard" data-nav="dashboard">概览</a>
+    <a href="#/browse" data-nav="browse">浏览</a>
+    <a href="#/search" data-nav="search">搜索</a>
+    <a href="#/ask" data-nav="ask">问答</a>
+    <a href="#/changes" data-nav="changes">变更</a>
+    <div class="side-foot" id="side-foot"></div>
+  </nav>
+  <div class="main">
+    <header class="strip" id="strip">
+      <span class="strip-item" id="strip-scan">加载中…</span>
+      <span class="chips" id="strip-chips"></span>
+      <button class="btn" id="btn-scan" type="button">立即扫描</button>
+    </header>
+    <main id="view" tabindex="-1"></main>
+  </div>
+</div>
+<div class="toast" id="toast" hidden></div>
+<script src="/assets/app.js"></script>
+</body>
+</html>

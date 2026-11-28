@@ -1,0 +1,19 @@
+# domey 知识库配置（kb init 生成）
+[kb]
+include = ["*.md", "*.markdown"]
+exclude_segments = [".kb", ".remember", ".git"]
+max_file_bytes = 2097152
+levels = ["doc", "section", "paragraph"]
+
+[llm]
+# M2+ 生效；M1 忽略。provider: "none" | "anthropic" | ...
+provider = "none"
+max_tokens_per_scan = 200000
+
+[drift]
+# M4 生效：归类漂移超过该比例时建议全库 rehash
+rehash_threshold = 0.2
+
+[buckets]
+# 主题桶目录（M2+ 规则/LLM 归类的目标集合）：
+# "示例桶" = ["关键词1", "关键词2"]
