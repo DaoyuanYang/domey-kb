@@ -25,6 +25,8 @@ class KBConfig:
     max_tokens_per_scan: int = 200_000
     buckets: dict[str, list[str]] = field(default_factory=dict)
     drift_threshold: float = 0.2
+    # auto_rehash：漂移超阈值时下次 scan 自动全量重归类（会花 LLM → 必须 opt-in）
+    auto_rehash: bool = False
     # Web 服务
     server_host: str = "127.0.0.1"
     server_port: int = 8765
@@ -71,6 +73,8 @@ model = ""
 [drift]
 # M4 生效：归类漂移超过该比例时建议全库 rehash
 rehash_threshold = 0.2
+# true 时：漂移超阈值的下一次 scan 自动执行 rehash（会调用 LLM，按需开启）
+auto_rehash = false
 
 [buckets]
 # 主题桶目录（M2+ 规则/LLM 归类的目标集合）：
@@ -107,6 +111,7 @@ def load_config(root: Path) -> KBConfig:
         max_tokens_per_scan=int(llm.get("max_tokens_per_scan", 200_000)),
         buckets=buckets,
         drift_threshold=float(drift.get("rehash_threshold", 0.2)),
+        auto_rehash=bool(drift.get("auto_rehash", False)),
         server_host=str(server.get("host", "127.0.0.1")),
         server_port=int(server.get("port", 8765)),
         watch_interval_s=float(watch.get("interval_s", 2.0)),

@@ -16,6 +16,7 @@ from pathlib import Path
 from kb.config import KBConfig
 from kb.cascade import execute_digests, plan_cascade
 from kb.diff import diff_units
+from kb.drift import compute_drift, should_auto_rehash
 from kb.models import FileStat, ScanResult
 from kb.rebuild import execute_rebuild, plan_rebuild
 from kb.report import render_scan, scan_to_json
@@ -121,12 +122,49 @@ class Pipeline:
         invalidations = sorted(cascade_plan.candidate_buckets)
         cascade_ms = int((time.monotonic() - t_cascade) * 1000)
 
-        # ---- [3] rebuild（M2：summary/assign 增量重建；M3 尾：digest 确认重建） ----
+        # ---- [3] rebuild（M2：summary/assign 增量重建；M3 尾：digest 确认重建；
+        #            M4：auto_rehash opt-in 全量重归类） ----
         t_rebuild = time.monotonic()
         plan = plan_rebuild(store=self.store, changes=cs, cfg=self.cfg, llm=self.llm)
         outcome = execute_rebuild(
             plan, self.store, self.cfg, self.llm, dry_run=dry_run
         )
+        auto_rehash = False
+        auto_moved = 0
+        if not dry_run and should_auto_rehash(self.store, self.cfg, self.llm):
+            from kb.rehash import reclassify_docs
+
+            # 排除本轮内容已变/已归类的 doc（它们走增量路径，DB 内容还是旧的）
+            exclude = {ar["unit_id"] for ar in outcome.assignment_rows} | {
+                c.unit_id for c in cs.added + cs.changed + cs.moved
+                if c.level.value == "doc"
+            }
+            rh = reclassify_docs(
+                self.store, self.cfg, self.llm,
+                exclude_unit_ids=exclude,
+                spent_tokens=(
+                    outcome.llm_stats.get("tokens_in", 0)
+                    + outcome.llm_stats.get("tokens_out", 0)
+                ),
+            )
+            outcome.product_rows.extend(rh.product_rows)
+            outcome.assignment_rows.extend(rh.assignment_rows)
+            outcome.rebuilt.extend(rh.rebuilt)
+            outcome.pending += rh.pending
+            for k in ("calls", "cache_hits", "tokens_in", "tokens_out",
+                      "ms", "degraded"):
+                outcome.llm_stats[k] = (
+                    outcome.llm_stats.get(k, 0) + rh.llm_stats.get(k, 0)
+                )
+            outcome.llm_stats["budget_hit"] = bool(
+                outcome.llm_stats.get("budget_hit")
+                or rh.llm_stats.get("budget_hit")
+            )
+            assignment_deletes = rh.assignment_deletes
+            auto_rehash = True
+            auto_moved = rh.moved
+        else:
+            assignment_deletes = []
         digest_outcome = execute_digests(
             self.store, self.cfg, self.llm, cs,
             staged_assignment_rows=outcome.assignment_rows,
@@ -150,9 +188,20 @@ class Pipeline:
         pending = (outcome.pending or 0) + (digest_outcome.pending or 0)
         rebuild_ms = int((time.monotonic() - t_rebuild) * 1000)
 
-        # ---- [4] drift（M4 桩：写 null） ----
+        # ---- [4] drift（M4：漂移度量 + rehash 排期） ----
         t_drift = time.monotonic()
-        drift = None
+        drift_result = compute_drift(self.store, cs, self.cfg, outcome.assignment_rows)
+        drift = drift_result.to_dict()
+        meta_updates: dict[str, str] = {"assign_churn": str(drift_result.churn)}
+        if drift_result.scheduled and not auto_rehash:
+            meta_updates["rehash_pending"] = "1"
+        if auto_rehash:
+            # rehash 已把归类重新落定 → 计数清零、出队
+            meta_updates.update({
+                "assign_churn": "0",
+                "rehash_pending": "0",
+                "last_rehash_at": now_iso(),
+            })
         drift_ms = int((time.monotonic() - t_drift) * 1000)
 
         # ---- [5] persist ----
@@ -182,6 +231,8 @@ class Pipeline:
             "invalidations": len(invalidations),
             "rebuilt": len(rebuilt),
             "drift": drift,
+            "rehash": {"auto": auto_rehash, "moved": auto_moved}
+            if auto_rehash else None,
             "pending": pending or None,
             "llm": llm_stats,
             "backfill": backfill,
@@ -212,8 +263,10 @@ class Pipeline:
                 product_rows=outcome.product_rows + digest_outcome.product_rows,
                 product_deletes=outcome.delete_derived + digest_outcome.deleted,
                 assignment_rows=outcome.assignment_rows,
+                assignment_deletes=assignment_deletes,
                 dependency_rows=digest_outcome.dependency_rows,
                 dependency_deletes=digest_outcome.dependency_deletes,
+                meta_updates=meta_updates,
             )
         persist_ms = int((time.monotonic() - t_persist) * 1000)
         stats["stages_ms"]["persist"] = persist_ms

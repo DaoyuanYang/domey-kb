@@ -127,6 +127,32 @@ def render_scan(scan: dict, changes: list[dict], counts: int | None = None) -> s
         if skipped:
             for rel, reason in sorted(skipped.items()):
                 lines.append(f"  跳过 {rel}: {reason}")
+
+    # 【成本】（M5：每次扫描的 LLM 花费 + 漂移状态）
+    lines.append("")
+    lines.append("【成本】")
+    llm = stats.get("llm") or {}
+    if llm.get("calls"):
+        budget = "，预算截断" if llm.get("budget_hit") else ""
+        lines.append(
+            f"  LLM 调用 {llm.get('calls', 0)}"
+            f"（缓存命中 {llm.get('cache_hits', 0)}） | "
+            f"tokens in {llm.get('tokens_in', 0)} / out {llm.get('tokens_out', 0)} | "
+            f"耗时 {llm.get('ms', 0)}ms | 降级 {llm.get('degraded', 0)}{budget}"
+        )
+    else:
+        lines.append("  LLM 调用 0（规则路径 / 零网络）")
+    drift = stats.get("drift")
+    if isinstance(drift, dict):
+        note = "，已排期 rehash" if drift.get("scheduled") else ""
+        lines.append(
+            f"  漂移 ratio={drift.get('ratio', 0)}"
+            f"（阈值 {drift.get('threshold', '?')}，未分配 {drift.get('unassigned', 0)}"
+            f" / 共 {drift.get('docs_total', 0)} doc）{note}"
+        )
+    rh = stats.get("rehash")
+    if isinstance(rh, dict) and rh.get("auto"):
+        lines.append(f"  自动 rehash：换桶 {rh.get('moved', 0)}")
     return "\n".join(lines)
 
 
@@ -147,3 +173,28 @@ def scan_to_json(scan: dict, changes: list[dict], counts: int | None = None) -> 
             "changed": len(changes),
         },
     }
+
+
+def cost_summary(store) -> dict:
+    """累计成本（M5）：聚合 scans.stats.llm（含 rehash 轮次，无 schema 变更）。"""
+    out = {
+        "scans": 0,
+        "calls": 0,
+        "cache_hits": 0,
+        "tokens_in": 0,
+        "tokens_out": 0,
+        "ms": 0,
+        "degraded": 0,
+    }
+    rows = store.conn.execute(
+        "SELECT stats FROM scans WHERE status='ok'"
+    ).fetchall()
+    for row in rows:
+        stats = _stats({"stats": row["stats"]})
+        llm = stats.get("llm") or {}
+        if not llm:
+            continue
+        out["scans"] += 1
+        for k in ("calls", "cache_hits", "tokens_in", "tokens_out", "ms", "degraded"):
+            out[k] += int(llm.get(k) or 0)
+    return out

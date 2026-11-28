@@ -10,7 +10,8 @@
   （serve / watch / scan / embed 等触发与运维命令）。
 - 继承 README §4：索引是缓存（读侧永远可由 `.kb/` 重建）；每次变更可解释；
   **运行时零第三方依赖**（http.server / urllib / sqlite3 / struct / base64 全 stdlib）。
-- 读多写少：HTTP 写端点仅 `POST /api/scan`；watch 的写发生在服务进程内部。
+- 读多写少：HTTP 写端点仅 `POST /api/scan` 与 `POST /api/rehash`；
+  watch 的写发生在服务进程内部。
 - **降级不是错误**：能力缺失（未配 LLM / embedding / FTS5 不可用）一律
   HTTP 200 + payload 内状态字段，绝不 500。
 - 安全：单用户本地工具无鉴权，但强制绑 `127.0.0.1`，写端点校验 Host + Origin。
@@ -26,7 +27,7 @@
 | 3 | 搜索 | `#/search` | 搜索框、模式切换（关键词/语义，未配 embedding 时禁用）、level 过滤、结果列表（level 徽章、`relpath#anchor`、分数、`<mark>` 高亮）、分页 | `GET /api/search` |
 | 4 | 单元详情 | `#/unit/<id>` | 面包屑（文件 → 章节链）、元数据（level/ordinal/hash/时间）、正文轻量 md 渲染、子单元跳转 | `GET /api/unit?id=` |
 | 5 | 问答 | `#/ask` | 输入框、答案区（`[n]` 可点上标）、sources 面板（点击进详情）、降级横幅 | `POST /api/ask` |
-| 6 | 变更报告 | `#/changes` | 三段式（动了什么/为什么动/哪些没动）、leaf `●`/连带 `○`、扫描历史切换 | `GET /api/report?scan=` |
+| 6 | 变更报告 | `#/changes` | 四段式（动了什么/为什么动/哪些没动/成本）、leaf `●`/连带 `○`、扫描历史切换 | `GET /api/report?scan=` |
 
 无登录页、无设置页（配置改 `.kb/config.toml` + 环境变量）。
 
@@ -35,7 +36,7 @@
 **旅程 1 ·「改完文档回来看变了什么」**
 编辑 md → Watcher ≤2s 发现 stat 变化 → 0.5s 去抖合并 →
 `Pipeline(trigger="watch")` → macOS 通知「domey KB · 3 处变更 · notes/a.md」→
-SPA 打开时 3s 轮询发现 scan_id 变化 → 站内 toast → 变更视图三段式报告 →
+SPA 打开时 3s 轮询发现 scan_id 变化 → 站内 toast → 变更视图四段式报告 →
 `●` leaf 点开看新正文。手动 scan 持锁时 watcher 静默跳过下轮重试。
 
 **旅程 2 ·「找关于 X 的内容」**
@@ -124,7 +125,7 @@ Base：`http://127.0.0.1:8765/api/...`；UTF-8 JSON；
 ### 3.8 `GET /api/scans?limit=10`
 → `{"items":[{scan_id,trigger,status,started_at,finished_at,stats}]}`
 
-### 3.9 `POST /api/scan`（唯一 HTTP 写操作）
+### 3.9 `POST /api/scan`（HTTP 写操作之一）
 `{"deep": false}` → 200 ScanResult（同 `kb scan --json`）；
 409 `scan_in_progress`（ScanLock 冲突）；403 origin/host rejected。
 
@@ -133,9 +134,22 @@ Base：`http://127.0.0.1:8765/api/...`；UTF-8 JSON；
 2. 带 `Origin` 时必须等于 `http://127.0.0.1:<port>`，否则 403；无 Origin（curl）放行
 3. 启动只绑 loopback，不提供 0.0.0.0 选项
 4. 不发 CORS 头
+5. 适用于全部写端点（`/api/scan`、`/api/rehash`、`/api/ask`）
 
 ### 3.11 静态资源
 `GET /` → `kb/web/index.html`；`/assets/*`；路径规范化后必须仍在 `kb/web/` 内（防穿越）。
+
+### 3.12 `GET /api/cost`（M5 累计成本）
+→ `{"scans":N,"calls":N,"cache_hits":N,"tokens_in":N,"tokens_out":N,"ms":N,"degraded":N}`；
+`report.cost_summary()` 聚合 `scans.stats.llm`（status='ok'，含 trigger="rehash"
+轮次），无 schema 变更。规则路径库同样返回全 0（结构稳定，前端不用分支）。
+
+### 3.13 `POST /api/rehash`（M4 全量重归类）
+200 → `{"moved":N,"buckets":N,"rebuilt":N,"duration_ms":N,"llm":{…}}`
+（同 `kb rehash --json`）；409 `scan_in_progress`（ScanLock 冲突）；
+403 origin/host rejected（§3.10）。body 忽略；LLM 可用时补
+missing/degraded/过期/hash 不符的归类，否则只对账 config 变更
+（rule 模式不毁已有 LLM 产物）。服务端持 `_scan_lock` + ScanLock 双锁。
 
 ## 4. watch 自动化
 
@@ -233,4 +247,11 @@ MB 级个人库可接受，`.kb/` 可丢弃原则不变。
 - [x] M3 级联失效（2026-11-28）：桶 digest 产物 + dependencies 快照同事务维护；
   改一个 doc 只重建其单元产物与所属桶 digest，其他桶零成本；
   `/api/buckets.digest` 由 null → 实际综述
+- [x] M4 结构自愈（2026-11-28）：`GET /api/status` 带
+  `rehash_pending`/`last_rehash_at`/`cost`；新端点 `POST /api/rehash`
+  （§3.13）；漂移超阈值 → 状态提示「待 rehash」；
+  `[drift] auto_rehash=true` 时下次 scan 自动重归类（默认 false）
+- [x] M5 成本核算（2026-11-28）：新端点 `GET /api/cost`（§3.12）；
+  `GET /api/report` stats 含 `stages_ms`（finalize-before-persist）
+  与逐轮 `llm`/`drift`/`rehash` 记账；报告第四段【成本】
 - 备注：问答检索用 term 打分替代 FTS 短语（§2 旅程 3 已更新口径）

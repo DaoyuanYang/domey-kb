@@ -68,14 +68,22 @@ def cmd_scan(args) -> int:
 
 def cmd_status(args) -> int:
     root = Path(args.root)
+    from kb.report import cost_summary
+
     with _open_store(root) as store:
         counts = store.counts()
         last = store.last_scan()
         db_size = store.db_path.stat().st_size if store.db_path.exists() else 0
+        cost = cost_summary(store)
+        rehash_pending = store.get_meta("rehash_pending") == "1"
+        last_rehash = store.get_meta("last_rehash_at")
     info = {
         "counts": counts,
         "db_bytes": db_size,
         "last_scan": dict(last) if last else None,
+        "cost": cost,
+        "rehash_pending": rehash_pending,
+        "last_rehash_at": last_rehash,
     }
     if args.json:
         print(json.dumps(info, ensure_ascii=False, indent=2))
@@ -103,6 +111,18 @@ def cmd_status(args) -> int:
     mark = lambda ok: "✓" if ok else "✗"
     print(f"能力: FTS5 {mark(fts_ok)} | LLM {mark(llm_ok)} ({cfg.llm_provider})"
           f" | 语义 {mark(emb_ok)} ({cfg.embedding_provider})")
+    if cost["calls"]:
+        print(
+            f"累计成本: LLM 调用 {cost['calls']}（缓存命中 {cost['cache_hits']}）"
+            f" | tokens in {cost['tokens_in']} / out {cost['tokens_out']}"
+            f" | 耗时 {cost['ms']}ms | 降级 {cost['degraded']}"
+        )
+    else:
+        print("累计成本: 零 LLM 调用（规则路径）")
+    if rehash_pending:
+        print("漂移排期: 已超阈值待 rehash —— 运行 `kb rehash`（或开启 [drift] auto_rehash）")
+    elif last_rehash:
+        print(f"上次 rehash: {last_rehash}")
     return 0
 
 
@@ -257,6 +277,39 @@ def cmd_doctor(args) -> int:
     return 0
 
 
+def cmd_rehash(args) -> int:
+    from kb.llm.anthropic_provider import make_llm
+    from kb.rehash import run_rehash
+
+    root = Path(args.root)
+    if not (root / ".kb").is_dir():
+        raise KBError("未初始化：先运行 `kb init`")
+    cfg = load_config(root)
+    # --offline = 强制规则路径；否则注入 provider（未配置时 make_llm 返回 None）
+    llm = None if args.offline else make_llm(cfg)
+    with _open_store(root) as store:
+        result = run_rehash(root, cfg, store, llm, dry_run=args.dry_run)
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
+    print(
+        f"rehash 完成: 换桶 {result['moved']} | 重建产物 {result['rebuilt']}"
+        f" | {result['duration_ms']}ms"
+    )
+    llm_s = result.get("llm") or {}
+    if llm_s.get("calls"):
+        print(
+            f"LLM 调用 {llm_s['calls']}（缓存命中 {llm_s.get('cache_hits', 0)}）"
+            f" | tokens in {llm_s.get('tokens_in', 0)} / out {llm_s.get('tokens_out', 0)}"
+            f" | 降级 {llm_s.get('degraded', 0)}"
+        )
+    else:
+        print("LLM 调用 0（规则路径 / 缓存全命中）")
+    if result.get("dry_run"):
+        print("（dry-run：未落盘）")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="kb", description="domey 知识库 · 增量整理系统"
@@ -287,6 +340,12 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("reindex", help="清空索引重建（知识 md 只读不动）")
     p.add_argument("--yes", action="store_true")
     p.set_defaults(func=cmd_reindex)
+
+    p = sub.add_parser("rehash", help="全量重归类（缓存感知，M4）")
+    p.add_argument("--offline", action="store_true", help="强制规则路径")
+    p.add_argument("--dry-run", action="store_true", help="只算不落盘")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_rehash)
 
     p = sub.add_parser("doctor", help="索引健康检查")
     p.add_argument("--fix", action="store_true", help="无结构问题时执行深度扫描复核")

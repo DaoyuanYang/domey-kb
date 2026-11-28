@@ -148,10 +148,14 @@ class KBServer:
                 return self._api_scans(h, query)
             if path == "/api/buckets":
                 return self._api_buckets(h)
+            if path == "/api/cost":
+                return self._api_cost(h)
             raise KBError("not_found", f"未知端点 {path}", 404)
         if method == "POST":
             if path == "/api/scan":
                 return self._api_scan(h)
+            if path == "/api/rehash":
+                return self._api_rehash(h)
             if path == "/api/ask":
                 return self._api_ask(h)
             raise KBError("not_found", f"未知端点 {path}", 404)
@@ -483,6 +487,27 @@ class KBServer:
                 except RuntimeError as e:
                     raise KBError("scan_in_progress", str(e), 409)
         self._send_json(h, to_json(result))
+
+    def _api_cost(self, h) -> None:
+        """累计成本（M5）：聚合 scans.stats.llm。"""
+        from kb.report import cost_summary
+
+        with self.open_store() as store:
+            self._send_json(h, cost_summary(store))
+
+    def _api_rehash(self, h) -> None:
+        """全量重归类（M4）。同源校验在 POST 分发层；ScanLock 防并发。"""
+        from kb.rehash import run_rehash
+
+        with self._scan_lock:
+            with self.open_store() as store:
+                store.ensure_schema()
+                cfg = load_config(self.root)
+                try:
+                    result = run_rehash(self.root, cfg, store, self.llm)
+                except RuntimeError as e:
+                    raise KBError("scan_in_progress", str(e), 409)
+        self._send_json(h, result)
 
     def _api_ask(self, h) -> None:
         from kb.ask import InvalidQuestion, answer_question

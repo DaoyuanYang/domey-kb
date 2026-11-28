@@ -1,7 +1,7 @@
 # domey 知识库 · 系统设计（DESIGN.md）
 
-> 本文是 [README.md](README.md) 理念的工程落地设计。M1–M3 已按本设计实现并通过验收；
-> 标注 **[M4]** 的章节为预留设计，接口位已就位、逻辑未启用。
+> 本文是 [README.md](README.md) 理念的工程落地设计。M1–M5 已按本设计实现并通过验收
+> （验收记录见 §11）；原标注 **[M4]** 的章节均已启用。
 
 ## 0. 一句话方案
 
@@ -35,7 +35,7 @@
                                     ▼
                 ┌─────────────────────────────────────────────┐
                 │  pipeline.py  capture → cascade → rebuild   │
-                │               → drift → persist（M1: 1+5）  │
+                │               → drift → persist（五阶段全启用）│
                 └───┬──────────┬───────────┬──────────┬───────┘
                     ▼          ▼           ▼          ▼
              ┌──────────┐ ┌──────────┐ ┌────────┐ ┌──────────┐
@@ -66,7 +66,7 @@
 | `diff.py` | 新旧对账 + 5 步 reconciler + leaf 标记 → `ChangeSet` | models, hasher |
 | `store.py` | 六表 DDL、事务落盘、扫描流水 | models |
 | `pipeline.py` | 五阶段编排 + 扫描锁 | scanner, diff, store, report |
-| `report.py` | 三段式文本 / `--json`（内存与 DB 两源共用） | models |
+| `report.py` | 四段式文本（+成本）/ `--json`（内存与 DB 两源共用） | models |
 | `llm/base.py` | `LLMProvider` 协议、`LLMRequest/Response`、`derived_hash` | 无（stdlib） |
 | `cli.py` | argparse 六子命令 | 以上全部 |
 
@@ -164,11 +164,13 @@ trigger(manual)
    │      （规则/LLM 生成 + derived_hash 缓存）→ staged writes 随 persist 同事务
    │      [M3✅] 尾部 digest 确认重建：最终成员集重算 derived_hash，
    │      相同零成本放行；rule 模式另按 dependencies 快照比对（不动未变产物）
-   ▼ [4] drift     [M4] 漂移阈值 → 排期 rehash；当前 = 桩（stats.drift=null）
+   ▼ [4] drift     [M4✅] 漂移度量（churn+未分配/文档数）→ 阈值排期
+   │      rehash_pending=1；[drift] auto_rehash=true 时下次 scan 自动重归类
+   │      （LLM 花费 opt-in）；`kb rehash` / `POST /api/rehash` 手动触发
    ▼ [5] persist   单事务(BEGIN IMMEDIATE): units+files+scans+changes
                    +products+assignments（M2 staged writes）
                    stats 先 finalize 再落盘，persist_ms/total 事后补 UPDATE
-                   提交后三段式报告: 动了什么/为什么动/哪些没动
+                   提交后四段式报告: 动了什么/为什么动/哪些没动/成本
 ```
 
 工程保障：
@@ -191,16 +193,18 @@ class LLMProvider(Protocol):
     def healthy(self) -> bool: ...
 ```
 
-- **两个调用方**（M2+）：`summarize(unit) → {summary, tags}`、
-  `classify(unit, buckets) → {bucket, confidence}`
-- **prompt 版本**：模板放 `kb/prompts/{summarize,classify}/v*.md`，
+- **三个调用方**：`summarize(unit) → {summary, tags}`、
+  `classify(unit, buckets) → {bucket, confidence}`（M2+）、
+  `digest(bucket, members) → {summary}`（M3+ 桶综述）
+- **prompt 版本**：模板放 `kb/prompts/{summarize,classify,digest}/v*.md`，
   内容 hash 前 12 位 = `prompt_version`。**改 prompt = 产物按新版本全失效**
   （prompt 就是 README 所说 derived_hash 里的"生成规则版本"）
 - **缓存键** = `derived_hash`（§7 口径）。两层省钱：
   ① 未变单元不进重建队列；② 进队列的先查缓存
 - **成本控制**：只对失效单元调用（流水线不变量）；每轮
   `max_tokens_per_scan` 预算，超限写 `stats.pending` 下轮续跑；
-  产物记 tokens_in/out，`kb status` 累计
+  产物记 tokens_in/out，`stats.llm` 逐轮记账，`kb status` /
+  `GET /api/cost` 累计（`report.cost_summary()` 聚合 scans 行，无 schema 变更）
 - **降级**：provider 失败（2 次指数退避后）→ 回退规则归类
   （`method='rule', degraded=1`）；**扫描绝不因 LLM 失败**；
   `kb scan --offline` 强制规则路径；provider 恢复后经依赖失效重算
@@ -218,6 +222,11 @@ derived_hash = sha256(join(
 ```
 
 - 单单元产物（摘要/归类/embedding）：upstream = `[unit_hash]`
+- **assign 的 params 含全量桶配置**（`assign_params(cfg)` = 桶名 → 排序关键词）：
+  只放桶名会让「桶内关键词增删」对 hash 完全不可见——scan 与 rehash 都会
+  缓存命中，config 变更永远无法自愈；关键词入参后 config 变更 → hash 变 →
+  `kb rehash` 能对账（普通 scan 的维护队列按行字段判过期，仍看不见，
+  这正是 rehash 存在的理由）
 - 多单元产物（桶综述，M3+）：upstream = 桶内全部成员 unit_hash 排序拼接 ——
   成员任一变化 → hash 必变 → 该桶单独失效，其他桶零成本（README §2.3）
 - **依赖表维护**（M3）：重建时同事务 `DELETE` 后重写全部上游快照行；
@@ -231,15 +240,15 @@ derived_hash = sha256(join(
 | 命令 | 语义 | 状态 |
 |------|------|------|
 | `kb init` | 建 `.kb/`（index.db + config.toml 默认值） | ✅ M1 |
-| `kb scan [--dry-run] [--offline] [--deep] [--json]` | 跑五阶段（M1 仅 1+5 生效） | ✅ M1 |
-| `kb status [--json]` | 文件/单元计数、上次扫描、索引体积 | ✅ M1 |
-| `kb report [--scan last\|<id>] [--json]` | 三段式可解释报告（从 DB 回看） | ✅ M1 |
+| `kb scan [--dry-run] [--offline] [--deep] [--json]` | 跑五阶段（全阶段已启用） | ✅ M1 |
+| `kb status [--json]` | 文件/单元计数、上次扫描、索引体积、累计成本、rehash 状态 | ✅ M1（成本行 M5） |
+| `kb report [--scan last\|<id>] [--json]` | 四段式可解释报告（从 DB 回看） | ✅ M1（成本段 M5） |
 | `kb reindex [--yes]` | 清空索引重建（知识 md 只读不动） | ✅ M1 |
 | `kb doctor [--fix]` | integrity / 孤儿行 / DB↔磁盘对账 | ✅ M1 |
 | `kb watch` | 轮询监听（默认 2s + 0.5s 去抖）+ 系统通知 | ✅ 已实现 |
 | `kb serve` | 本地 Web 界面（内嵌 watch，见 INTERACTION.md） | ✅ 已实现 |
 | `kb embed` | 语义搜索向量回填 | ✅ 已实现 |
-| `kb rehash` | 手动全库重归类 | M4 |
+| `kb rehash [--offline] [--dry-run] [--json]` | 手动全库重归类（缓存感知，M4） | ✅ M4 |
 
 全局 `-r/--root` 指定知识库根目录（默认当前目录）。
 所有命令支持 `--json`；退出码 0=成功、1=错误。
@@ -249,9 +258,9 @@ derived_hash = sha256(join(
 | 原则 | 落地机制 | 验证 |
 |------|----------|------|
 | 1. 没变就不动 | stat 快路径 → hash 比对 → 未变单元不进任何队列；产物缓存键含 unit_hash；reconciler 尽量保 id | 幂等测试：同状态二扫 0 变更；快路径测试 |
-| 2. 编辑走增量、rehash 走排期 | 五阶段分离，capture 只产 ChangeSet；drift 独立成阶段、阈值在 config | M4 实现（M1 写 null 占位） |
+| 2. 编辑走增量、rehash 走排期 | 五阶段分离，capture 只产 ChangeSet；drift 独立成阶段、阈值在 config | ✅ M4：drift 度量 + 阈值排期 + `kb rehash`（测试覆盖阈值两侧） |
 | 3. 产物可丢弃、可重建 | 索引只写 `.kb/`；store 是唯一写者、md 永远只读；`kb reindex` 一键重建 | 冷重建确定性测试：删 `.kb/` 后 (nk, hash) 集合一致 |
-| 4. 每次整理可解释 | changes 表逐单元记 kind+reason+leaf；scans 记 stats；report 三段式 + `--json` | report 测试：三段齐全 |
+| 4. 每次整理可解释 | changes 表逐单元记 kind+reason+leaf；scans 记 stats；report 四段式 + `--json` | report 测试：四段齐全（含成本） |
 
 ## 10. 目录布局
 
@@ -284,8 +293,22 @@ domey知识库/
   rule 模式按 dependencies 快照比对（不降级未变 LLM digest），
   llm 模式升级 degraded/prompt 过期；`kb doctor` 增孤儿
   assignments/products/dependencies 检查；`GET /api/buckets` 带 digest。
-- [ ] **M4 · 结构自愈**：漂移度量 + 排期 rehash
-- [ ] **M5 · 可解释报告**：变更影响面、成本核算（tokens/耗时）完整版
+- [x] **M4 · 结构自愈**：漂移度量 + 排期 rehash ——
+  `kb/drift.py`（churn 只计内容驱动换桶，新增分配不计，防首扫/增长假阳性；
+  ratio = (累计 churn + 本轮 delta + 未分配) / doc 总数）；
+  stage 4 超阈值置 `rehash_pending`；`kb rehash` / `POST /api/rehash`
+  全量重归类（rule 只对账 config 变更、不毁 LLM 产物；llm 补
+  missing/degraded/过期/hash 不符）+ 桶 digest 对账 + 计数清零 +
+  scans 行 trigger="rehash" 审计；`[drift] auto_rehash=true`（默认 false）
+  时下次 scan 自动执行（LLM 花费 opt-in，watch/rule 模式永不自动）；
+  assign hash 参数含全量桶配置（`assign_params`），config 关键词变更可被
+  rehash 捕获（普通 scan 维护队列按行字段判过期，刻意看不见）。
+- [x] **M5 · 可解释报告**：成本核算完整版 ——
+  `stats.llm={calls,cache_hits,tokens_in,tokens_out,ms,degraded,budget_hit}`
+  逐轮记账；`report.cost_summary()` 聚合 scans 行（无 schema 变更）；
+  `kb status` 累计成本行 / `kb report` 第四段【成本】（LLM 花费 + 漂移 +
+  自动 rehash）；新端点 `GET /api/cost`；stages_ms 先 finalize 再 persist
+  + commit 后补 UPDATE（回归测试断言 DB 行含全部 6 键且 total>0）。
 
 M1 验收记录（2026-11-18）：55 pytest 全绿；E2E —— 首扫全 added →
 二扫 0 变更（快路径 4/4）→ 改 1 段恰 1 leaf + section/doc 连带、

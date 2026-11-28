@@ -292,6 +292,7 @@ class Store:
         product_rows: list[dict] | None = None,
         product_deletes: list[str] | None = None,
         assignment_rows: list[dict] | None = None,
+        assignment_deletes: list[str] | None = None,
         meta_updates: dict[str, str] | None = None,
         dependency_rows: list[tuple[str, str, str]] | None = None,
         dependency_deletes: list[str] | None = None,
@@ -416,6 +417,8 @@ class Store:
                         pr.get("degraded", 0), pr["created_at"],
                     ),
                 )
+            for uid in assignment_deletes or []:
+                conn.execute("DELETE FROM assignments WHERE unit_id=?", (uid,))
             for ar in assignment_rows or []:
                 conn.execute(
                     "INSERT OR REPLACE INTO assignments (unit_id, bucket, method,"

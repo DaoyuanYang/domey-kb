@@ -123,6 +123,15 @@ def rule_summarize(content: str, buckets: dict[str, list[str]]) -> dict:
     return {"summary": summary, "tags": tags[:5]}
 
 
+def assign_params(cfg: KBConfig) -> dict:
+    """归类产物 hash 参数：桶名 + 关键词全量入参。
+
+    只放桶名会让「桶内关键词增删」对 derived_hash 完全不可见
+    （scan 和 rehash 都会缓存命中）——关键词变更必须让 hash 变。
+    """
+    return {"buckets": {b: sorted(kws) for b, kws in cfg.buckets.items()}}
+
+
 def rule_classify(content: str, buckets: dict[str, list[str]]) -> dict | None:
     """关键词打分归类；全部 0 命中 → None（不分配，等待 LLM 升级）。"""
     body, _ = strip_frontmatter(content or "")
@@ -354,7 +363,7 @@ def execute_rebuild(
             params = (
                 {"max_chars": SUMMARY_MAX_CHARS}
                 if kind == "summary"
-                else {"buckets": sorted(cfg.buckets)}
+                else assign_params(cfg)
             )
             prompt_version, model = identities(kind)
             expected = derived_hash(
