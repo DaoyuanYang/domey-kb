@@ -1,7 +1,8 @@
 # domey 知识库 · 系统设计（DESIGN.md）
 
 > 本文是 [README.md](README.md) 理念的工程落地设计。M1–M5 已按本设计实现并通过验收
-> （验收记录见 §11）；原标注 **[M4]** 的章节均已启用。
+> （验收记录见 §11）；原标注 **[M4]** 的章节均已启用。静态快照导出（`kb export`，
+> §8）已落地，作为只读展示层复用同一 SPA。
 
 ## 0. 一句话方案
 
@@ -249,6 +250,7 @@ derived_hash = sha256(join(
 | `kb serve` | 本地 Web 界面（内嵌 watch，见 INTERACTION.md） | ✅ 已实现 |
 | `kb embed` | 语义搜索向量回填 | ✅ 已实现 |
 | `kb rehash [--offline] [--dry-run] [--json]` | 手动全库重归类（缓存感知，M4） | ✅ M4 |
+| `kb export [--out site] [--regen-examples]` | 导出静态快照站（只读，GitHub Pages 用；隐私自检剥 root） | ✅ P6 |
 
 全局 `-r/--root` 指定知识库根目录（默认当前目录）。
 所有命令支持 `--json`；退出码 0=成功、1=错误。
@@ -271,9 +273,12 @@ domey知识库/
 ├── pyproject.toml         # name=domey-kb; scripts: kb
 ├── kb/                    # 源码包（模块职责见 §2 表）
 │   └── llm/base.py        # M1: 仅协议
-├── tests/                 # pytest：hasher/chunker/store/diff/pipeline/cli/rebuild
+├── tests/                 # pytest：hasher/chunker/store/diff/pipeline/cli/rebuild…
 ├── demo/                  # 虚构演示语料 20 篇（产品/工程/运营/规范）+ .kb/config.toml
-└── demo/.kb/              # 演示库运行时：index.db、scan.lock（可删，config.toml 入库）
+│   ├── qa_questions.json  # 示例问答问题清单（regen 种子，入库）
+│   └── qa_examples.json   # 预生成问答（真实 LLM 产物，入库；--regen-examples 重生成）
+├── demo/.kb/              # 演示库运行时：index.db、scan.lock（可删，config.toml 入库）
+└── site/                  # kb export 输出（gitignore，不入库）
 ```
 
 ## 11. 里程碑状态
@@ -309,6 +314,16 @@ domey知识库/
   `kb status` 累计成本行 / `kb report` 第四段【成本】（LLM 花费 + 漂移 +
   自动 rehash）；新端点 `GET /api/cost`；stages_ms 先 finalize 再 persist
   + commit 后补 UPDATE（回归测试断言 DB 行含全部 6 键且 total>0）。
+- [x] **工程化 · 静态快照导出**（2026-11-28，P6）：`kb/export.py` +
+  `kb export` —— 复制 SPA（注入 `window.KB_STATIC`）+ 预生成
+  `data/*.json`（status/files/units_by_path/units_full/scans/report_last/
+  buckets/cost[/qa_examples]）；`status.root` 剥除 + 导出末尾根路径自检；
+  前端 `staticApi` 单点分流：读端点→静态文件、搜索→客户端 term 打分
+  （移植 `ask.extract_terms`）、问答→预生成示例 + 本地检索降级、
+  写端点→只读拒绝；watch/语义/LLM 能力位关闭、无轮询、扫描按钮隐藏；
+  `Store.bucket_view()` 下沉供 `/api/buckets` 与 export 共用；
+  `qa_examples.json` 经真实 LLM 生成（`--regen-examples` 需 key，
+  本机演示库走本地 Ollama 等价通道），sources 只存 relpath+anchor。
 
 M1 验收记录（2026-11-18）：55 pytest 全绿；E2E —— 首扫全 added →
 二扫 0 变更（快路径 4/4）→ 改 1 段恰 1 leaf + section/doc 连带、

@@ -275,6 +275,51 @@ class Store:
         ).fetchall()
         return [dict(r) for r in rows]
 
+    def bucket_view(self) -> list[dict]:
+        """桶视图（M2 归属 + M3 digest）：/api/buckets 与 kb export 共用，防两处漂移。"""
+        rows = self.conn.execute(
+            """
+            SELECT a.bucket AS bucket,
+                   COUNT(*) AS doc_count,
+                   SUM(CASE WHEN a.method='llm' THEN 1 ELSE 0 END) AS n_llm
+            FROM assignments a
+            JOIN units u ON u.unit_id = a.unit_id
+            WHERE u.level='doc'
+            GROUP BY a.bucket
+            ORDER BY doc_count DESC, a.bucket
+            """
+        ).fetchall()
+        items = []
+        for r in rows:
+            members = self.conn.execute(
+                """
+                SELECT u.relpath AS relpath, u.heading AS heading
+                FROM assignments a JOIN units u ON u.unit_id = a.unit_id
+                WHERE a.bucket=? AND u.level='doc'
+                ORDER BY u.relpath
+                """,
+                (r["bucket"],),
+            ).fetchall()
+            digest = None
+            drow = self.conn.execute(
+                "SELECT payload FROM products WHERE kind='digest' AND target=?",
+                (r["bucket"],),
+            ).fetchone()
+            if drow is not None:
+                try:
+                    digest = json.loads(drow["payload"])
+                except json.JSONDecodeError:
+                    digest = None
+            items.append({
+                "bucket": r["bucket"],
+                "doc_count": r["doc_count"],
+                "method": "llm" if r["n_llm"] == r["doc_count"] else
+                          ("rule" if r["n_llm"] == 0 else "mixed"),
+                "digest": digest,
+                "members": [dict(m) for m in members],
+            })
+        return items
+
     # ------------------------------------------------------------ 写
 
     def apply_scan(

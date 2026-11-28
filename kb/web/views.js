@@ -75,7 +75,7 @@ async function renderDashboard() {
     ${st.backfill_pending ? '<div class="banner warn">内容回填进行中 — 下一次扫描将补齐全文索引。</div>' : ""}
     ${rehashBanner}
     <h1>概览</h1>
-    <p class="sub mono">${esc(st.root)}</p>
+    ${st.root ? `<p class="sub mono">${esc(st.root)}</p>` : ""}
     <div class="tiles">
       <div class="tile"><div class="num">${c.files}</div><div class="lbl">文件</div></div>
       <div class="tile"><div class="num">${c.units}</div><div class="lbl">单元</div>
@@ -344,7 +344,8 @@ function renderResults(data) {
   if (!data.results.length) {
     return emptyState("没有匹配结果", '换个更短的词试试，或去 <a href="#/browse">浏览</a> 翻文件');
   }
-  const modeNote = data.mode_used === "keyword_like" ? "（短查询走 LIKE 兜底）" : "";
+  const modeNote = data.mode_used === "keyword_like" ? "（短查询走 LIKE 兜底）"
+    : data.mode_used === "keyword_local" ? "（静态站 · 客户端打分）" : "";
   return `<p class="sub">${data.total_estimate} 条命中 · ${esc(data.mode_used)}${modeNote}</p>
     <ul class="results">${data.results.map((r) => `
       <li data-id="${esc(r.unit_id)}" style="cursor:pointer">
@@ -433,16 +434,22 @@ async function renderUnit(id) {
 
 async function renderAsk() {
   const view = $("#view");
-  const llmOn = statusCache && statusCache.capabilities && statusCache.capabilities.llm_configured;
+  const isStatic = !!window.KB_STATIC;
+  const llmOn = !isStatic && statusCache && statusCache.capabilities
+    && statusCache.capabilities.llm_configured;
+  const subText = isStatic
+    ? "静态快照 — 示例问题为导出时预生成（真实 LLM）；输入其他问题可本地检索相关片段。"
+    : (llmOn
+      ? "基于知识库内容回答，答案附引用来源。"
+      : "当前未配置 LLM — 仍会返回检索到的相关片段；设置 ANTHROPIC_API_KEY 并启用 provider=anthropic 后可得完整回答。");
   view.innerHTML = `
     <h1>问答</h1>
-    <p class="sub">${llmOn
-      ? "基于知识库内容回答，答案附引用来源。"
-      : "当前未配置 LLM — 仍会返回检索到的相关片段；设置 ANTHROPIC_API_KEY 并启用 provider=anthropic 后可得完整回答。"}</p>
+    <p class="sub">${subText}</p>
     <div class="askbox card">
       <textarea id="ask-q" placeholder="例如：安装需要哪些步骤？"></textarea>
       <div class="row"><button class="btn" id="ask-go" type="button">提问</button></div>
     </div>
+    ${isStatic ? '<div id="ask-examples"></div>' : ""}
     <div id="ask-out"></div>`;
 
   const go = async () => {
@@ -469,6 +476,27 @@ async function renderAsk() {
   $("#ask-q").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) go();
   });
+
+  // 静态站：预生成示例问题 chips（无 qa_examples.json 时静默隐藏）
+  if (isStatic) {
+    try {
+      const ex = await staticLoad("qa_examples.json");
+      const items = (ex && ex.items) || [];
+      if (items.length) {
+        const box = $("#ask-examples");
+        box.innerHTML = `
+          <h2>示例问题（预生成${ex.generated_at ? ` · ${fmtTime(ex.generated_at)}` : ""}）</h2>
+          <div class="scanpick" id="ask-example-list">${items.map((it, i) => `
+            <button type="button" data-i="${i}">${esc(it.question)}</button>`).join("")}</div>`;
+        box.querySelectorAll("button[data-i]").forEach((b) => {
+          b.addEventListener("click", () => {
+            $("#ask-q").value = items[Number(b.dataset.i)].question;
+            go();
+          });
+        });
+      }
+    } catch (_) { /* 无示例文件 → 不渲染 chips */ }
+  }
 }
 
 function renderAnswer(data) {
@@ -476,7 +504,9 @@ function renderAnswer(data) {
     return '<div class="banner warn">没有找到相关片段 — 换个问法试试。</div>';
   }
   let banner = "";
-  if (data.status === "llm_not_configured") {
+  if (data.pregenerated) {
+    banner = '<div class="banner">预生成问答 —— 导出时由真实 LLM 生成，答案与来源已固化于快照。</div>';
+  } else if (data.status === "llm_not_configured") {
     banner = `<div class="banner warn">${esc(data.message)}</div>`;
   }
   const answerHtml = data.answer
@@ -491,8 +521,11 @@ function renderAnswer(data) {
       </div>
       <div class="s-body">${esc((s.snippet || "").slice(0, 240))}${(s.snippet || "").length > 240 ? "…" : ""}</div>
     </li>`).join("");
+  const tokens = (typeof data.tokens_in === "number" && typeof data.tokens_out === "number")
+    ? ` · in ${data.tokens_in} / out ${data.tokens_out}` : "";
+  const timings = data.timings_ms || {};
   const meta = data.status === "ok"
-    ? `<p class="sub mono">${esc(data.model || "")} · in ${data.tokens_in} / out ${data.tokens_out} · 检索 ${data.timings_ms.retrieve}ms · 生成 ${data.timings_ms.llm}ms</p>`
+    ? `<p class="sub mono">${esc(data.model || "")}${tokens} · 检索 ${timings.retrieve || 0}ms · 生成 ${timings.llm || 0}ms</p>`
     : "";
   return `${banner}${answerHtml}${meta}
     ${sources ? `<h2>来源（${data.sources.length}）</h2><ul class="sources">${sources}</ul>` : ""}`;
@@ -520,13 +553,15 @@ function bindCitations(root) {
 
 async function renderChanges(params) {
   const view = $("#view");
-  const wantScan = params.get("scan") || "last";
+  // 静态站只导出最近一次报告 —— 选择器与请求都强制 last
+  const wantScan = window.KB_STATIC ? "last" : (params.get("scan") || "last");
   view.innerHTML = `<h1>变更</h1><p class="sub">每次扫描的可解释报告（动了什么 / 为什么动 / 哪些没动 / 成本）</p>
     <div class="scanpick" id="scanpick">${skeleton(1)}</div>
     <div id="chg-body">${skeleton(4)}</div>`;
 
   try {
     const scans = await api("/api/scans?limit=15");
+    if (window.KB_STATIC) scans.items = scans.items.slice(0, 1);  // 只有最近一次报告
     const pick = $("#scanpick");
     if (!scans.items.length) {
       pick.innerHTML = "";

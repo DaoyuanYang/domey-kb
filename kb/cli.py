@@ -1,4 +1,4 @@
-"""kb 命令行入口：init / scan / status / report / reindex / doctor。"""
+"""kb 命令行入口：init / scan / status / report / rehash / doctor / watch / embed / serve / export。"""
 
 from __future__ import annotations
 
@@ -310,6 +310,37 @@ def cmd_rehash(args) -> int:
     return 0
 
 
+def cmd_export(args) -> int:
+    from kb.export import ExportError, export_site
+
+    root = Path(args.root)
+    llm = None
+    if args.regen_examples:
+        from kb.llm.anthropic_provider import make_llm
+
+        if not (root / ".kb").is_dir():
+            raise KBError("未初始化：先运行 `kb init`")
+        llm = make_llm(load_config(root))
+    try:
+        stats = export_site(
+            root, Path(args.out),
+            regen_examples=args.regen_examples, llm=llm,
+        )
+    except ExportError as e:
+        raise KBError(str(e))
+    print(f"静态站已导出: {stats['out']}")
+    print(
+        f"  文件 {stats['files']} · 单元 {stats['units']}"
+        f" · 桶 {stats['buckets']} · 扫描记录 {stats['scans']}"
+    )
+    if stats["examples"]:
+        print(f"  示例问答 {stats['examples']} 条（真实 LLM 预生成）")
+    else:
+        print("  示例问答: 无（qa_examples.json 未生成 — 静态问答降级为本地检索）")
+    print("  本地预览: python -m http.server -d <out> 8000")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="kb", description="domey 知识库 · 增量整理系统"
@@ -367,6 +398,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-watch", action="store_true", help="不内嵌文件监听")
     p.add_argument("--interval", type=float, default=None, help="watch 轮询间隔秒")
     p.set_defaults(func=cmd_serve)
+
+    p = sub.add_parser("export", help="导出静态快照站（GitHub Pages 等只读托管）")
+    p.add_argument("--out", default="site", help="输出目录（默认 ./site）")
+    p.add_argument("--regen-examples", action="store_true",
+                   help="用 LLM 重生成 qa_examples.json（需 ANTHROPIC_API_KEY）")
+    p.set_defaults(func=cmd_export)
 
     return parser
 

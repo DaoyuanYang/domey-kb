@@ -35,6 +35,11 @@
 
 无登录页、无设置页（配置改 `.kb/config.toml` + 环境变量）。
 
+**静态模式**（`kb export` 导出的快照站，§3.14）：`index.html` 注入
+`window.KB_STATIC` 后，同一套 SPA 自动切换 —— 无轮询（status 单次加载）、
+「立即扫描」按钮隐藏、写端点只读拒绝、搜索走客户端 term 打分
+（`mode_used:"keyword_local"`）、问答展示预生成示例 + 自由输入本地检索降级。
+
 ## 2. 三条典型日常旅程
 
 **旅程 1 ·「改完文档回来看变了什么」**
@@ -156,6 +161,39 @@ Base：`http://127.0.0.1:8765/api/...`；UTF-8 JSON；
 missing/degraded/过期/hash 不符的归类，否则只对账 config 变更
 （rule 模式不毁已有 LLM 产物）。服务端持 `_scan_lock` + ScanLock 双锁。
 
+### 3.14 `kb export [--out site] [--regen-examples]`（静态快照站，P6）
+CLI 而非 HTTP：导出只读站供 GitHub Pages 托管。输出结构：
+
+```
+site/
+├── index.html            # 复制 web/index.html + 注入 <script>window.KB_STATIC={base:"data/"};</script>
+├── assets/               # ui.js views.js app.js style.css 原样复制（相对路径，子路径部署安全）
+└── data/
+    ├── status.json       # 同 GET /api/status，但剥除 root 键；
+    │                     #   capabilities 强制 llm_configured=false、embedding=false、watch.enabled=false；
+    │                     #   static:true；provider 名保留（仅展示）
+    ├── files.json        # 同 GET /api/files（全量，无分页）
+    ├── units_by_path.json    # {relpath: {total, items}} ← GET /api/units 按文件聚合
+    ├── units_full.json       # {unit_id: unit/summary/assignment/breadcrumb/children} ← GET /api/unit 全量
+    ├── scans.json        # 同 GET /api/scans（limit 10）
+    ├── report_last.json  # 最近一次扫描的 GET /api/report?scan=last；无扫描则缺省该文件
+    ├── buckets.json      # 同 GET /api/buckets（Store.bucket_view()，与服务端同源）
+    ├── cost.json         # 同 GET /api/cost
+    └── qa_examples.json  # 预生成问答（若根目录存在；--regen-examples 用真实 LLM 重生成）
+```
+
+前端 `staticApi()` 按 `window.KB_STATIC.base` 拉取对应文件；缺文件 →
+404 语义。**写端点**（`POST /api/scan`、`POST /api/rehash`）→
+400 `static_readonly`；`GET /api/ask` → 预生成问答精确/包含匹配，
+否则客户端检索降级（横幅引导克隆仓库跑 `kb serve`）；`GET /api/search`
+→ 客户端 term 打分（移植 `ask.extract_terms` 口径：CJK 滑二元 + 拉丁词 +
+停用词，≥3 字整词 +3 分，按分数/长度排序）；`GET /api/report?scan=` 仅
+接受最近一次（其他 scan id → 404 `scan_not_found`）。
+
+**隐私铁律**（导出自检 + 测试双保险）：`status` 不含 `root`；导出末尾
+`_assert_no_root_leak` 扫描全部 `data/*.json`，含根路径字符串即
+`ExportError`；测试另断言无 `/Users/` 绝对路径。
+
 ## 4. watch 自动化
 
 ### 4.1 轮询循环
@@ -193,6 +231,7 @@ SPA toast 为第二通道（3s 轮询 `/api/status` 发现 scan_id 变化）。
 | content 回填未完成 | ✅（preview） | ⚠️ 命中不全 + 顶部提示 | ⚠️ | ⚠️ | ✅ | ✅ |
 | LLM 运行时故障 | ✅ | ✅ | ✅ | **502 `llm_unavailable`** | ✅ | ✅ |
 | 非 macOS / osascript 失败 | ✅ | ✅ | ✅ | ✅ | ✅ | 扫描照常，无系统通知 |
+| 静态快照站（`kb export`） | ✅ | 客户端打分（`keyword_local`） | 入口禁用（embedding=false） | **预生成示例**；自由输入 → 本地检索 + 横幅引导 `kb serve` | 仅最近一次（其他 scan → 404） | 无（watch=false、无轮询、扫描按钮隐藏）；写端点 400 `static_readonly` |
 
 ## 6. 中文搜索口径（本机实测，SQLite 3.50.4）
 
@@ -259,4 +298,8 @@ MB 级个人库可接受，`.kb/` 可丢弃原则不变。
 - [x] M5 成本核算（2026-11-28）：新端点 `GET /api/cost`（§3.12）；
   `GET /api/report` stats 含 `stages_ms`（finalize-before-persist）
   与逐轮 `llm`/`drift`/`rehash` 记账；报告第四段【成本】
+- [x] P6 静态快照导出（2026-11-28）：`kb export`（§3.14）+ 前端
+  `KB_STATIC` 适配层（`staticApi` 单点分流）；客户端搜索
+  `keyword_local`、预生成问答 chips、写端点只读拒绝、无轮询；
+  `demo/qa_questions.json` 种子 + `demo/qa_examples.json` 真实 LLM 产物
 - 备注：问答检索用 term 打分替代 FTS 短语（§2 旅程 3 已更新口径）
