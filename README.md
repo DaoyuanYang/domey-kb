@@ -46,7 +46,7 @@ uv run kb -r demo export --out site    # 导出静态快照站（GitHub Pages �
 | 级联失效 | 依赖表快查 + 确认；改一篇只重建其产物与所属桶综述，其他桶零成本 |
 | 结构自愈 | 漂移度量超阈值 → 排期 `kb rehash` 全库重归类（LLM 花费 opt-in） |
 | 可解释报告 | 每次扫描四段式：动了什么 / 为什么动 / 哪些没动 / 成本（含 stages 明细） |
-| 本地 Web 七视图 | 概览 · 浏览 · 整理 · 搜索 · 问答 · 单元详情 · 变更；暗色模式、移动端适配 |
+| 本地 Web 八视图 | 介绍（静态站欢迎页）· 概览 · 浏览 · 整理 · 搜索 · 问答 · 单元详情 · 变更；暗色模式、移动端适配 |
 | 中文搜索 | FTS5 trigram（≥3 字 MATCH + bm25，1–2 字 LIKE 兜底）+ 可选语义搜索 |
 | 带引用问答 | 检索 top-8 → prompt 引用 `[n]` → LLM 答案 + sources 面板 |
 | watch 自动化 | 轮询 stat 去抖触发扫描 + macOS 通知；**watch 永不调 LLM**（自动编辑不自动花钱） |
@@ -62,14 +62,14 @@ uv run kb -r demo export --out site    # 导出静态快照站（GitHub Pages �
 |---|---|
 | ![单元详情](docs/screenshots/unit-detail.jpg) | ![搜索](docs/screenshots/search.jpg) |
 
-| 变更报告（四段式 + 成本） | 静态快照站首页 |
+| 变更报告（四段式 + 成本） | 静态快照站（欢迎页） |
 |---|---|
-| ![变更](docs/screenshots/changes.jpg) | ![静态站](docs/screenshots/static-dashboard.jpg) |
+| ![变更](docs/screenshots/changes.jpg) | ![静态站欢迎页](docs/screenshots/welcome.jpg) |
 
 ## 文档
 
 - [DESIGN.md](DESIGN.md) — 系统设计：数据模型、五阶段流水线、derived_hash 口径、里程碑验收（事实源）
-- [INTERACTION.md](INTERACTION.md) — 交互契约：七视图、JSON API、watch 行为、降级矩阵、静态导出契约（事实源）
+- [INTERACTION.md](INTERACTION.md) — 交互契约：八视图、JSON API、watch 行为、降级矩阵、静态导出契约（事实源）
 - 本文其余部分是理念摘要；工程细节以上述两份为准。
 
 ## 核心理念（摘要）
@@ -86,7 +86,7 @@ uv run kb -r demo export --out site    # 导出静态快照站（GitHub Pages �
 ## 开发
 
 ```bash
-uv run --extra dev pytest        # 全量测试（157 项，零网络）
+uv run --extra dev pytest        # 全量测试（158 项，零网络）
 ```
 
 - **运行时零第三方依赖**：hashlib / sqlite3 / http.server / argparse 全 stdlib；`llm` extra 才装 anthropic SDK

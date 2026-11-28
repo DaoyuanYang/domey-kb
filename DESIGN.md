@@ -329,6 +329,13 @@ domey知识库/
   （徽章 / 30 秒 quickstart / 功能表 / 截图 `docs/screenshots/` 6 张 /
   理念摘要）；`.github/workflows/pages.yml`（pytest → init/scan/export →
   Pages 部署，CI 无 key 走规则路径结构性零网络）；版本 0.1.0 → 0.2.0。
+- [x] **工程化 · 站内欢迎页**（2026-11-28，P8）：SPA 新路由 `#/welcome`
+  （介绍视图：hero + 三特性卡 + 「试一试」三入口 + 模式横幅 + 真实计数 +
+  README 主 CTA）；`defaultRouteName()` 三锚点分流 —— 静态空 hash/`#/`
+  默认进欢迎页、`kb serve` 默认概览、`refreshStrip` 驻留刷新不覆写欢迎页；
+  静态顶栏内建「演示数据 · 虚构语料」与「GitHub ↗」chip（成功路径内建防
+  重写冲掉）；导航「介绍」项两模式常驻；README 截图位 `static-dashboard.jpg`
+  → `welcome.jpg`（欢迎页）；export.py 零改动（同 index.html 路由）。
 
 M1 验收记录（2026-11-18）：55 pytest 全绿；E2E —— 首扫全 added →
 二扫 0 变更（快路径 4/4）→ 改 1 段恰 1 leaf + section/doc 连带、

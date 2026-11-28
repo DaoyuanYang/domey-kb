@@ -1,5 +1,5 @@
 /* domey KB — app.js：api 收敛点（含静态快照适配层）/ 顶栏轮询 / hash 路由 / 启动。
-   依赖 ui.js（工具）与 views.js（七个视图渲染函数）。 */
+   依赖 ui.js（工具）与 views.js（八个视图渲染函数）。 */
 "use strict";
 
 /* ---------------- api ---------------- */
@@ -271,9 +271,16 @@ async function refreshStrip() {
     ["watch", caps.watch && caps.watch.enabled],
     ["待rehash", st.rehash_pending],
   ];
-  $("#strip-chips").innerHTML = chips
+  let chipsHtml = chips
     .map(([name, on]) => `<span class="chip ${on ? "on" : ""}">${name}</span>`)
     .join("");
+  if (window.KB_STATIC) {
+    // 静态快照：演示身份 + 仓库入口（内建于成功路径，防 refreshStrip 重写冲掉）
+    chipsHtml = '<span class="chip on">演示数据 · 虚构语料</span>' + chipsHtml
+      + '<a class="chip" href="https://github.com/DaoyuanYang/domey-kb" '
+      + 'target="_blank" rel="noopener">GitHub ↗</a>';
+  }
+  $("#strip-chips").innerHTML = chipsHtml;
 
   $("#side-foot").textContent = `${st.counts.files} 文件 · ${st.counts.units} 单元`;
 
@@ -292,7 +299,8 @@ async function refreshStrip() {
   firstPoll = false;
 
   if (scannedChanged) route();  // 新扫描落地 → 刷新当前视图（含概览数字）
-  else if ((location.hash || "#/dashboard").startsWith("#/dashboard")) renderDashboard();
+  // 概览驻留刷新；默认路由感知（静态空 hash = 欢迎页，不可被此处覆写）
+  else if ((location.hash || `#/${defaultRouteName()}`).startsWith("#/dashboard")) renderDashboard();
 }
 
 /* ---------------- 扫描（按钮与空态 CTA 共用） ---------------- */
@@ -325,7 +333,13 @@ async function runScan() {
 
 /* ---------------- 路由 ---------------- */
 
+/* 默认路由：静态站打开即欢迎页；kb serve 保持概览。 */
+function defaultRouteName() {
+  return window.KB_STATIC ? "welcome" : "dashboard";
+}
+
 const ROUTES = {
+  welcome: renderWelcome,
   dashboard: renderDashboard,
   browse: renderBrowse,
   buckets: renderBuckets,
@@ -336,10 +350,10 @@ const ROUTES = {
 };
 
 function route() {
-  const hash = location.hash || "#/dashboard";
+  const hash = location.hash || `#/${defaultRouteName()}`;
   const [pathPart, queryPart] = hash.slice(2).split("?");
   const segs = pathPart.split("/");
-  const name = segs[0] || "dashboard";
+  const name = segs[0] || defaultRouteName();
   const params = new URLSearchParams(queryPart || "");
 
   document.querySelectorAll(".side a[data-nav]").forEach((a) => {

@@ -1,7 +1,88 @@
-/* domey KB — views.js：七个视图的渲染（hash 路由由 app.js 分发）。
+/* domey KB — views.js：八个视图的渲染（hash 路由由 app.js 分发）。
    依赖 ui.js（工具/空态/徽章）与 app.js 运行期全局（api/statusCache/refreshStrip/runScan）。
    本文件可先于 app.js 加载：函数体内引用，调用发生在路由之后。 */
 "use strict";
+
+/* ---------------- 视图：介绍（欢迎页） ---------------- */
+
+const GITHUB_URL = "https://github.com/DaoyuanYang/domey-kb";
+
+async function renderWelcome() {
+  const view = $("#view");
+  const isStatic = !!window.KB_STATIC;
+
+  // 计数行取真实数据（两种模式都走 api()；失败降级占位，不白屏）
+  let st = statusCache;
+  if (!st) {
+    try { st = await api("/api/status"); } catch (_) { st = null; }
+  }
+  const buckets = await fetchBuckets();
+  const c = st && st.counts;
+  const countsHtml = c
+    ? `<div class="w-counts">
+        <span><b>${fmtNum(c.files)}</b> 文件</span>
+        <span><b>${fmtNum(c.units)}</b> 单元</span>
+        <span><b>${buckets.length}</b> 桶</span>
+        <span><b>${fmtNum(c.products)}</b> 派生产物</span>
+      </div>`
+    : '<div class="w-counts muted">计数暂不可用</div>';
+
+  const bannerHtml = isStatic
+    ? `<div class="banner">这是<strong>静态快照演示</strong>：语料为 20 篇虚构文档（零真实客户数据），
+        搜索在客户端完成，问答为导出时预生成示例；写操作已禁用。</div>`
+    : `<div class="banner">当前是<strong>本地实时服务</strong>：以下数字来自正在运行的 kb serve，
+        可在概览页点击「立即扫描」体验增量整理。</div>`;
+
+  view.innerHTML = `
+    <div class="welcome">
+      <div class="w-hero">
+        <div class="w-tag">开源 · Python · 运行时零第三方依赖</div>
+        <h1>domey 知识库</h1>
+        <p class="w-lead">让知识库在每次小编辑之后自我重整理，且只整理被改动的部分 ——
+          借 hash table 的定位思想，编辑成本只与改动量有关，与库大小无关。</p>
+        <p class="w-rigor mono">五阶段增量流水线 · 幂等（二扫 0 变更）· 158 项测试零网络 · 契约文档化（DESIGN / INTERACTION）</p>
+        <div class="w-try-row">
+          <a class="btn ghost" href="${GITHUB_URL}" target="_blank" rel="noopener">GitHub 仓库 ↗</a>
+        </div>
+      </div>
+
+      <div class="w-features">
+        <div class="card">
+          <h3>增量整理</h3>
+          <p>三层知识单元（文档 / 章节 / 段落）+ 粘滞 unit_id；stat 快路径 + 内容指纹脏检测，
+            没变就不动，二扫 0 变更有测试强制。</p>
+        </div>
+        <div class="card">
+          <h3>可解释报告</h3>
+          <p>每次扫描四段式：动了什么 / 为什么动 / 哪些没动 / 花了多少。
+            逐单元记录 kind + reason + leaf，报告可回看、可 --json。</p>
+        </div>
+        <div class="card">
+          <h3>搜索 + 问答</h3>
+          <p>FTS5 trigram 中文搜索 + 可选语义；带引用问答检索 top-8 → LLM 答案附 sources 面板，
+            缓存与预算让 LLM 花费可控。</p>
+        </div>
+      </div>
+
+      <h2>试一试</h2>
+      <div class="w-try-row">
+        <a class="btn" href="#/dashboard">看概览数字</a>
+        <a class="btn" href="#/ask">试示例问答</a>
+        <a class="btn" href="#/search?q=${encodeURIComponent("数据看板")}">搜「数据看板」</a>
+      </div>
+
+      ${bannerHtml}
+      ${countsHtml}
+
+      <div class="w-foot">
+        <a class="btn" href="${GITHUB_URL}#readme" target="_blank" rel="noopener">查看 README（作品说明）</a>
+        <div class="w-docs muted">
+          <a href="${GITHUB_URL}/blob/main/DESIGN.md" target="_blank" rel="noopener">DESIGN.md</a>
+          <a href="${GITHUB_URL}/blob/main/INTERACTION.md" target="_blank" rel="noopener">INTERACTION.md</a>
+        </div>
+      </div>
+    </div>`;
+}
 
 /* ---------------- 视图：概览 ---------------- */
 

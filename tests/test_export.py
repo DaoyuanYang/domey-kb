@@ -188,3 +188,23 @@ def test_no_qa_examples_when_absent(tmp_path: Path) -> None:
     stats = export_site(root, out)
     assert not (out / "data" / "qa_examples.json").exists()
     assert stats["examples"] == 0
+
+
+def test_welcome_route_present(tmp_path: Path) -> None:
+    """P8 欢迎页：导航项、路由、视图函数、演示身份文案随导出落盘。"""
+    root = make_kb(tmp_path)
+    out = tmp_path / "site"
+    export_site(root, out)
+
+    html = (out / "index.html").read_text(encoding="utf-8")
+    assert 'data-nav="welcome"' in html
+    assert 'href="#/welcome"' in html
+
+    app = (out / "assets" / "app.js").read_text(encoding="utf-8")
+    assert "renderWelcome" in app
+    assert "defaultRouteName" in app
+    assert "演示数据" in app
+
+    views = (out / "assets" / "views.js").read_text(encoding="utf-8")
+    assert "function renderWelcome" in views
+    assert "试一试" in views

@@ -16,7 +16,7 @@
   HTTP 200 + payload 内状态字段，绝不 500。
 - 安全：单用户本地工具无鉴权，但强制绑 `127.0.0.1`，写端点校验 Host + Origin。
 
-## 1. 信息架构（七视图，hash 路由）
+## 1. 信息架构（八视图，hash 路由）
 
 布局：左侧导航 + 主内容区；顶部状态条（上次扫描时间、watch 状态、能力徽章、
 主题切换、立即扫描）。主题：`prefers-color-scheme` 跟随系统 + 顶栏按钮手动覆盖
@@ -25,6 +25,7 @@
 
 | # | 视图 | 路由 | 元素 | 数据来源 |
 |---|------|------|------|----------|
+| 0 | 介绍（欢迎页，P8） | `#/welcome` | hero（价值主张 + mono 严谨行 + GitHub 入口）、三张特性卡、「试一试」三入口（概览 / 问答 / 搜索 `?q=` 预填）、模式横幅（静态=演示数据说明 / live=实时服务说明）、真实计数行、页脚 README 主 CTA + DESIGN/INTERACTION 绝对文档链接 | `GET /api/status`、`GET /api/buckets` |
 | 1 | Dashboard | `#/dashboard` | 计数磁贴（文件/单元/派生产物+分配/扫描/累计 LLM 成本）、漂移进度条（ratio/阈值/未分配）、rehash 横幅按钮（pending 时）、能力徽章、最近扫描列表、「立即扫描」、回填提示条 | `GET /api/status`、`GET /api/scans`、`GET /api/cost`、`POST /api/scan`、`POST /api/rehash` |
 | 2 | 结构树 | `#/browse` | 左：桶过滤下拉 + 文件树；右：选中文件的单元列表（分层缩进），点单元进详情 | `GET /api/files`、`GET /api/units?relpath=`、`GET /api/buckets`（过滤） |
 | 3 | 整理 | `#/buckets` | 桶卡片网格（名称/文档数/归类方式徽章/digest 综述/成员列表），成员点击跳浏览 | `GET /api/buckets` |
@@ -39,6 +40,10 @@
 `window.KB_STATIC` 后，同一套 SPA 自动切换 —— 无轮询（status 单次加载）、
 「立即扫描」按钮隐藏、写端点只读拒绝、搜索走客户端 term 打分
 （`mode_used:"keyword_local"`）、问答展示预生成示例 + 自由输入本地检索降级。
+**默认路由**随模式分流：静态空 hash 与 `#/` 均解析到 `#/welcome`（`defaultRouteName()`），
+`kb serve` 保持 `#/dashboard`（未知路由仍兜底概览）；顶栏能力 chips 在
+`refreshStrip` 成功路径内建「演示数据 · 虚构语料」（最左）与「GitHub ↗」链接
+（最右），防轮询/刷新重写冲掉；「介绍」导航项两模式常驻。
 
 ## 2. 三条典型日常旅程
 
@@ -302,4 +307,7 @@ MB 级个人库可接受，`.kb/` 可丢弃原则不变。
   `KB_STATIC` 适配层（`staticApi` 单点分流）；客户端搜索
   `keyword_local`、预生成问答 chips、写端点只读拒绝、无轮询；
   `demo/qa_questions.json` 种子 + `demo/qa_examples.json` 真实 LLM 产物
+- [x] P8 站内欢迎页（2026-11-28）：`#/welcome` 视图 + `defaultRouteName()`
+  三锚点默认路由分流（静态→欢迎页 / serve→概览）、顶栏演示身份 chip、
+  「试一试」三快捷入口、导航「介绍」项
 - 备注：问答检索用 term 打分替代 FTS 短语（§2 旅程 3 已更新口径）
