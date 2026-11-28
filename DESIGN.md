@@ -268,7 +268,8 @@ derived_hash = sha256(join(
 
 ```
 domey知识库/
-├── README.md              # 理念文档（事实源，不动）
+├── README.md              # 产品说明（P7 产品化重写；理念摘要保留。
+│                          #   工程事实源 = 本文 + INTERACTION.md）
 ├── DESIGN.md              # 本文
 ├── pyproject.toml         # name=domey-kb; scripts: kb
 ├── kb/                    # 源码包（模块职责见 §2 表）
@@ -324,6 +325,10 @@ domey知识库/
   `Store.bucket_view()` 下沉供 `/api/buckets` 与 export 共用；
   `qa_examples.json` 经真实 LLM 生成（`--regen-examples` 需 key，
   本机演示库走本地 Ollama 等价通道），sources 只存 relpath+anchor。
+- [x] **工程化 · 产品门面**（2026-11-28，P7）：README 产品化重写
+  （徽章 / 30 秒 quickstart / 功能表 / 截图 `docs/screenshots/` 6 张 /
+  理念摘要）；`.github/workflows/pages.yml`（pytest → init/scan/export →
+  Pages 部署，CI 无 key 走规则路径结构性零网络）；版本 0.1.0 → 0.2.0。
 
 M1 验收记录（2026-11-18）：55 pytest 全绿；E2E —— 首扫全 added →
 二扫 0 变更（快路径 4/4）→ 改 1 段恰 1 leaf + section/doc 连带、
