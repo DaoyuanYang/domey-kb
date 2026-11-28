@@ -1,7 +1,7 @@
 # domey 知识库 · 系统设计（DESIGN.md）
 
-> 本文是 [README.md](README.md) 理念的工程落地设计。M1 已按本设计实现并通过验收；
-> 标注 **[M2+] / [M3] / [M4]** 的章节为预留设计，接口位已就位、逻辑未启用。
+> 本文是 [README.md](README.md) 理念的工程落地设计。M1–M3 已按本设计实现并通过验收；
+> 标注 **[M4]** 的章节为预留设计，接口位已就位、逻辑未启用。
 
 ## 0. 一句话方案
 
@@ -159,9 +159,11 @@ trigger(manual)
    │      输出 ChangeSet{added,changed,removed,moved,syncs} + reason + leaf
    │      快路径: (mtime_ns,size) 与 files 表一致 → 复用 DB 指纹不读盘
    │      --deep: 强制全量重读（mtime 不可靠时的兜底）
-   ▼ [2] cascade   [M3] 依赖表 JOIN + derived_hash 确认；当前 = 桩（0 失效）
+   ▼ [2] cascade   [M3✅] 快查：ChangeSet 涉及桶 = 候选超集（kb/cascade.py）
    ▼ [3] rebuild   [M2✅] kb/rebuild.py：plan（ChangeSet+维护队列）→ execute
    │      （规则/LLM 生成 + derived_hash 缓存）→ staged writes 随 persist 同事务
+   │      [M3✅] 尾部 digest 确认重建：最终成员集重算 derived_hash，
+   │      相同零成本放行；rule 模式另按 dependencies 快照比对（不动未变产物）
    ▼ [4] drift     [M4] 漂移阈值 → 排期 rehash；当前 = 桩（stats.drift=null）
    ▼ [5] persist   单事务(BEGIN IMMEDIATE): units+files+scans+changes
                    +products+assignments（M2 staged writes）
@@ -275,7 +277,13 @@ domey知识库/
   产物落 `products`/`assignments`，`/api/unit` 带 summary/assignment，
   新端点 `GET /api/buckets`；watch 永不调 LLM（自动编辑不自动花钱）。
   （`kb watch` / `kb serve` / 语义搜索 / 问答带引用此前已落地，见 INTERACTION.md §9）
-- [ ] **M3 · 级联失效**：依赖表启用 + 派生产物重建（桶综述）
+- [x] **M3 · 级联失效**：依赖表启用 + 派生产物重建（桶综述）——
+  `kb/cascade.py` 快查（候选桶）+ 确认（最终成员集重算 derived_hash，
+  相同零成本）；digest 产物 `kind="digest"` / `derived_id="digest:bucket:<name>"`，
+  upstream=成员 doc content_hash 排序拼接，依赖快照同事务 DELETE 后重写；
+  rule 模式按 dependencies 快照比对（不降级未变 LLM digest），
+  llm 模式升级 degraded/prompt 过期；`kb doctor` 增孤儿
+  assignments/products/dependencies 检查；`GET /api/buckets` 带 digest。
 - [ ] **M4 · 结构自愈**：漂移度量 + 排期 rehash
 - [ ] **M5 · 可解释报告**：变更影响面、成本核算（tokens/耗时）完整版
 

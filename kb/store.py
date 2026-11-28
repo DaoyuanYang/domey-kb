@@ -503,6 +503,22 @@ class Store:
         ).fetchall()
         for r in orphans:
             problems.append(f"orphan parent: {r['unit_id']}")
+        # 孤儿派生行（M3：assignments / 单元产物 / 依赖上游）
+        for r in self.conn.execute(
+            "SELECT a.unit_id FROM assignments a"
+            " LEFT JOIN units u ON u.unit_id = a.unit_id WHERE u.unit_id IS NULL"
+        ).fetchall():
+            problems.append(f"orphan assignment: {r['unit_id']}")
+        for r in self.conn.execute(
+            "SELECT derived_id FROM products WHERE kind IN ('summary','assign')"
+            " AND target NOT IN (SELECT unit_id FROM units)"
+        ).fetchall():
+            problems.append(f"orphan product: {r['derived_id']}")
+        for r in self.conn.execute(
+            "SELECT DISTINCT upstream_id FROM dependencies"
+            " WHERE upstream_id NOT IN (SELECT unit_id FROM units)"
+        ).fetchall():
+            problems.append(f"orphan dependency: {r['upstream_id']}")
         # db 中文件已不存在
         for relpath in self.load_files():
             if not (root / relpath).is_file():

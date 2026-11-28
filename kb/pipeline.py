@@ -1,7 +1,8 @@
 """五阶段流水线编排：capture → cascade → rebuild → drift → persist。
 
 M1: capture + persist + report；M2: rebuild（kb/rebuild.py 规则/LLM 增量重建）；
-cascade(M3) / drift(M4) 仍为同名桩 —— 骨架与最终架构同形，后续只填空不重构。
+M3: cascade 快查（kb/cascade.py 候选桶）+ rebuild 尾 digest 确认重建；
+drift(M4) 仍为同名桩 —— 骨架与最终架构同形，后续只填空不重构。
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ import uuid
 from pathlib import Path
 
 from kb.config import KBConfig
+from kb.cascade import execute_digests, plan_cascade
 from kb.diff import diff_units
 from kb.models import FileStat, ScanResult
 from kb.rebuild import execute_rebuild, plan_rebuild
@@ -113,18 +115,39 @@ class Pipeline:
         cs = diff_units(old_units, snap, files_state_keys=set(old_files))
         capture_ms = int((time.monotonic() - t_capture) * 1000)
 
-        # ---- [2] cascade（M3 桩：pass-through） ----
+        # ---- [2] cascade（M3：快查 —— 候选桶保守超集） ----
         t_cascade = time.monotonic()
-        invalidations: list[str] = []
+        cascade_plan = plan_cascade(self.store, cs, self.cfg)
+        invalidations = sorted(cascade_plan.candidate_buckets)
         cascade_ms = int((time.monotonic() - t_cascade) * 1000)
 
-        # ---- [3] rebuild（M2：summary/assign 增量重建） ----
+        # ---- [3] rebuild（M2：summary/assign 增量重建；M3 尾：digest 确认重建） ----
         t_rebuild = time.monotonic()
         plan = plan_rebuild(store=self.store, changes=cs, cfg=self.cfg, llm=self.llm)
         outcome = execute_rebuild(
             plan, self.store, self.cfg, self.llm, dry_run=dry_run
         )
-        rebuilt = outcome.rebuilt
+        digest_outcome = execute_digests(
+            self.store, self.cfg, self.llm, cs,
+            staged_assignment_rows=outcome.assignment_rows,
+            staged_product_rows=outcome.product_rows,
+            spent_tokens=(
+                outcome.llm_stats.get("tokens_in", 0)
+                + outcome.llm_stats.get("tokens_out", 0)
+            ),
+            dry_run=dry_run,
+        )
+        rebuilt = outcome.rebuilt + digest_outcome.rebuilt
+        llm_stats = {
+            k: outcome.llm_stats.get(k, 0) + digest_outcome.llm_stats.get(k, 0)
+            for k in ("calls", "cache_hits", "tokens_in", "tokens_out",
+                      "ms", "degraded")
+        }
+        llm_stats["budget_hit"] = bool(
+            outcome.llm_stats.get("budget_hit")
+            or digest_outcome.llm_stats.get("budget_hit")
+        )
+        pending = (outcome.pending or 0) + (digest_outcome.pending or 0)
         rebuild_ms = int((time.monotonic() - t_rebuild) * 1000)
 
         # ---- [4] drift（M4 桩：写 null） ----
@@ -159,8 +182,8 @@ class Pipeline:
             "invalidations": len(invalidations),
             "rebuilt": len(rebuilt),
             "drift": drift,
-            "pending": outcome.pending or None,
-            "llm": outcome.llm_stats,
+            "pending": pending or None,
+            "llm": llm_stats,
             "backfill": backfill,
             # stages_ms 先 finalize 再 persist（否则 DB 里存的是 {}）；
             # persist/total 两条在落盘后补 UPDATE
@@ -186,9 +209,11 @@ class Pipeline:
                 deleted_paths=deleted_paths,
                 snapshot_units=snap.units,
                 backfill=backfill,
-                product_rows=outcome.product_rows,
-                product_deletes=outcome.delete_derived,
+                product_rows=outcome.product_rows + digest_outcome.product_rows,
+                product_deletes=outcome.delete_derived + digest_outcome.deleted,
                 assignment_rows=outcome.assignment_rows,
+                dependency_rows=digest_outcome.dependency_rows,
+                dependency_deletes=digest_outcome.dependency_deletes,
             )
         persist_ms = int((time.monotonic() - t_persist) * 1000)
         stats["stages_ms"]["persist"] = persist_ms

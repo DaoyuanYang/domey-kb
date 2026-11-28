@@ -89,9 +89,9 @@ Base：`http://127.0.0.1:8765/api/...`；UTF-8 JSON；
     "assignment": {bucket, method, updated_at} | null,
     "breadcrumb":[{unit_id,level,heading,anchor_path}], "children":[…]}`；404 `unit_not_found`
 
-### 3.4b `GET /api/buckets`（M2 桶视图）
+### 3.4b `GET /api/buckets`（M2 归属 + M3 桶综述）
 → `{"items":[{"bucket","doc_count","method":"rule|llm|mixed",
-    "digest": null | {summary, member_count, updated_at},   // M3 生成前为 null
+    "digest": null | {summary, member_count, updated_at},   // 空桶/未扫描时为 null
     "members":[{"relpath","heading"}]}]}`（按 doc_count 降序）
 
 ### 3.5 `GET /api/search?q=&mode=keyword|semantic&level=&limit=20&offset=0`（limit ≤50）
@@ -230,4 +230,7 @@ MB 级个人库可接受，`.kb/` 可丢弃原则不变。
 - [x] M2 增量重建（2026-11-28）：`/api/unit` 带 summary/assignment、
   `GET /api/buckets`、`/api/status counts.assignments`；
   watch 扫描永不调 LLM（规则路径），`POST /api/scan` 与 `kb scan` 注入 provider
+- [x] M3 级联失效（2026-11-28）：桶 digest 产物 + dependencies 快照同事务维护；
+  改一个 doc 只重建其单元产物与所属桶 digest，其他桶零成本；
+  `/api/buckets.digest` 由 null → 实际综述
 - 备注：问答检索用 term 打分替代 FTS 短语（§2 旅程 3 已更新口径）

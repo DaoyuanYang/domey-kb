@@ -128,13 +128,18 @@ def test_single_edit_rebuilds_only_that_doc(tmp_path):
     after = products(store)
     changed = {k for k in after if after[k]["payload"] != before.get(k)}
     assert changed, "应有产物被重建"
-    for did in changed:
-        assert ":unit:" in did
+    # 单元产物只许属于 a.md；桶 digest 只许是 a.md 所属桶（M3 级联）
+    unit_changed = {k for k in changed if ":unit:" in k}
+    assert unit_changed
+    for did in unit_changed:
         uid = did.split(":unit:")[1]
         row = store.conn.execute(
             "SELECT relpath FROM units WHERE unit_id=?", (uid,)
         ).fetchone()
         assert row["relpath"] == "a.md"
+    digest_changed = changed - unit_changed
+    assert digest_changed <= {"digest:bucket:产品设计", "digest:bucket:工程运维"}
+    assert all(d.startswith("digest:bucket:") for d in digest_changed)
     store.close()
 
 
