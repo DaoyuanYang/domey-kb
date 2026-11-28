@@ -46,10 +46,14 @@ def cmd_init(args) -> int:
 
 
 def cmd_scan(args) -> int:
+    from kb.llm.anthropic_provider import make_llm
+
     root = Path(args.root)
     cfg = load_config(root)
+    # --offline = 强制规则路径；否则注入 provider（未配置时 make_llm 返回 None）
+    llm = None if args.offline else make_llm(cfg)
     with _open_store(root) as store:
-        pipeline = Pipeline(root, cfg, store)
+        pipeline = Pipeline(root, cfg, store, llm=llm)
         result = pipeline.run(
             trigger="manual", dry_run=args.dry_run, deep=args.deep
         )

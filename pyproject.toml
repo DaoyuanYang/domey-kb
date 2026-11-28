@@ -22,7 +22,7 @@ kb = "kb.cli:main"
 packages = ["kb", "kb.llm"]
 
 [tool.setuptools.package-data]
-kb = ["web/*"]
+kb = ["web/*", "prompts/*/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

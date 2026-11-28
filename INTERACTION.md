@@ -61,7 +61,7 @@ Base：`http://127.0.0.1:8765/api/...`；UTF-8 JSON；
 200: {
   "root": "...", "schema_version": 2, "backfill_pending": false,
   "counts": {"files": 4, "units": 52, "units_doc": 4, "units_section": 18,
-             "units_paragraph": 30, "products": 0, "scans": 7},
+             "units_paragraph": 30, "products": 0, "assignments": 0, "scans": 7},
   "db_bytes": 151040,
   "last_scan": {"scan_id","trigger","status","started_at","finished_at","stats"} | null,
   "capabilities": {
@@ -84,7 +84,15 @@ Base：`http://127.0.0.1:8765/api/...`；UTF-8 JSON；
 
 ### 3.4 `GET /api/unit?id=` 或 `?relpath=&anchor=`
 → `{"unit":{…, "content": "全文", "first_seen_at","last_seen_at"},
+    "summary": {summary, tags, method, prompt_version, model, degraded,
+                tokens_in, tokens_out} | null,
+    "assignment": {bucket, method, updated_at} | null,
     "breadcrumb":[{unit_id,level,heading,anchor_path}], "children":[…]}`；404 `unit_not_found`
+
+### 3.4b `GET /api/buckets`（M2 桶视图）
+→ `{"items":[{"bucket","doc_count","method":"rule|llm|mixed",
+    "digest": null | {summary, member_count, updated_at},   // M3 生成前为 null
+    "members":[{"relpath","heading"}]}]}`（按 doc_count 降序）
 
 ### 3.5 `GET /api/search?q=&mode=keyword|semantic&level=&limit=20&offset=0`（limit ≤50）
 ```json
@@ -219,4 +227,7 @@ MB 级个人库可接受，`.kb/` 可丢弃原则不变。
   schema v2 + FTS5 trigram 中文检索 / 本地 Web 六视图 /
   watch 轮询 + 系统通知 + SPA toast / 语义搜索（`kb embed`）/
   问答带引用（`uv run --extra llm` 启用 Anthropic provider）
+- [x] M2 增量重建（2026-11-28）：`/api/unit` 带 summary/assignment、
+  `GET /api/buckets`、`/api/status counts.assignments`；
+  watch 扫描永不调 LLM（规则路径），`POST /api/scan` 与 `kb scan` 注入 provider
 - 备注：问答检索用 term 打分替代 FTS 短语（§2 旅程 3 已更新口径）

@@ -159,10 +159,13 @@ trigger(manual)
    │      输出 ChangeSet{added,changed,removed,moved,syncs} + reason + leaf
    │      快路径: (mtime_ns,size) 与 files 表一致 → 复用 DB 指纹不读盘
    │      --deep: 强制全量重读（mtime 不可靠时的兜底）
-   ▼ [2] cascade   [M3] 依赖表 JOIN + derived_hash 确认；M1 = 桩（0 失效）
-   ▼ [3] rebuild   [M2] 只对失效单元解析→摘要→归类；M1 = 桩（0 重建，绝不调 LLM）
-   ▼ [4] drift     [M4] 漂移阈值 → 排期 rehash；M1 = 桩（stats.drift=null）
+   ▼ [2] cascade   [M3] 依赖表 JOIN + derived_hash 确认；当前 = 桩（0 失效）
+   ▼ [3] rebuild   [M2✅] kb/rebuild.py：plan（ChangeSet+维护队列）→ execute
+   │      （规则/LLM 生成 + derived_hash 缓存）→ staged writes 随 persist 同事务
+   ▼ [4] drift     [M4] 漂移阈值 → 排期 rehash；当前 = 桩（stats.drift=null）
    ▼ [5] persist   单事务(BEGIN IMMEDIATE): units+files+scans+changes
+                   +products+assignments（M2 staged writes）
+                   stats 先 finalize 再落盘，persist_ms/total 事后补 UPDATE
                    提交后三段式报告: 动了什么/为什么动/哪些没动
 ```
 
@@ -265,8 +268,13 @@ domey知识库/
 ## 11. 里程碑状态
 
 - [x] **M1 · 骨架**：知识单元模型 + 内容 hash + 单元表，能回答"哪些变了"
-- [x] **M2 部分**：`kb watch` / `kb serve` / 语义搜索 / 问答带引用（见 INTERACTION.md §9）；
-  LLM 摘要归类 + 桶归属（assignments/products 写入）仍待做
+- [x] **M2 · 增量整理**：脏检测驱动的局部重建（摘要 + 归类）——
+  `kb/rebuild.py` 规则/LLM 双路径 + derived_hash 两层缓存 +
+  prompt 版本化（`kb/prompts/*/v1.md` 内容 hash 前 12 位）+
+  预算截断（`stats.pending`）+ `--offline` 强制规则；
+  产物落 `products`/`assignments`，`/api/unit` 带 summary/assignment，
+  新端点 `GET /api/buckets`；watch 永不调 LLM（自动编辑不自动花钱）。
+  （`kb watch` / `kb serve` / 语义搜索 / 问答带引用此前已落地，见 INTERACTION.md §9）
 - [ ] **M3 · 级联失效**：依赖表启用 + 派生产物重建（桶综述）
 - [ ] **M4 · 结构自愈**：漂移度量 + 排期 rehash
 - [ ] **M5 · 可解释报告**：变更影响面、成本核算（tokens/耗时）完整版

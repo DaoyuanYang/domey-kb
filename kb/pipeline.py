@@ -1,7 +1,7 @@
 """五阶段流水线编排：capture → cascade → rebuild → drift → persist。
 
-M1 实现 capture + persist + report；cascade(M3) / rebuild(M2) / drift(M4) 为同名桩，
-骨架与最终架构同形 —— 后续里程碑只填空不重构。
+M1: capture + persist + report；M2: rebuild（kb/rebuild.py 规则/LLM 增量重建）；
+cascade(M3) / drift(M4) 仍为同名桩 —— 骨架与最终架构同形，后续只填空不重构。
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from pathlib import Path
 from kb.config import KBConfig
 from kb.diff import diff_units
 from kb.models import FileStat, ScanResult
+from kb.rebuild import execute_rebuild, plan_rebuild
 from kb.report import render_scan, scan_to_json
 from kb.scanner import snapshot
 from kb.store import Store, now_iso
@@ -113,13 +114,23 @@ class Pipeline:
         capture_ms = int((time.monotonic() - t_capture) * 1000)
 
         # ---- [2] cascade（M3 桩：pass-through） ----
+        t_cascade = time.monotonic()
         invalidations: list[str] = []
+        cascade_ms = int((time.monotonic() - t_cascade) * 1000)
 
-        # ---- [3] rebuild（M2 桩：M1 恒为空，绝不调 LLM） ----
-        rebuilt: list[str] = []
+        # ---- [3] rebuild（M2：summary/assign 增量重建） ----
+        t_rebuild = time.monotonic()
+        plan = plan_rebuild(store=self.store, changes=cs, cfg=self.cfg, llm=self.llm)
+        outcome = execute_rebuild(
+            plan, self.store, self.cfg, self.llm, dry_run=dry_run
+        )
+        rebuilt = outcome.rebuilt
+        rebuild_ms = int((time.monotonic() - t_rebuild) * 1000)
 
         # ---- [4] drift（M4 桩：写 null） ----
+        t_drift = time.monotonic()
         drift = None
+        drift_ms = int((time.monotonic() - t_drift) * 1000)
 
         # ---- [5] persist ----
         t_persist = time.monotonic()
@@ -148,9 +159,19 @@ class Pipeline:
             "invalidations": len(invalidations),
             "rebuilt": len(rebuilt),
             "drift": drift,
-            "pending": None,
+            "pending": outcome.pending or None,
+            "llm": outcome.llm_stats,
             "backfill": backfill,
-            "stages_ms": {},
+            # stages_ms 先 finalize 再 persist（否则 DB 里存的是 {}）；
+            # persist/total 两条在落盘后补 UPDATE
+            "stages_ms": {
+                "capture": capture_ms,
+                "cascade": cascade_ms,
+                "rebuild": rebuild_ms,
+                "drift": drift_ms,
+                "persist": 0,
+                "total": 0,
+            },
         }
         finished_at = now_iso()
         if not dry_run:
@@ -165,16 +186,19 @@ class Pipeline:
                 deleted_paths=deleted_paths,
                 snapshot_units=snap.units,
                 backfill=backfill,
+                product_rows=outcome.product_rows,
+                product_deletes=outcome.delete_derived,
+                assignment_rows=outcome.assignment_rows,
             )
         persist_ms = int((time.monotonic() - t_persist) * 1000)
-        stats["stages_ms"] = {
-            "capture": capture_ms,
-            "cascade": 0,
-            "rebuild": 0,
-            "drift": 0,
-            "persist": persist_ms,
-            "total": int((time.monotonic() - t0) * 1000),
-        }
+        stats["stages_ms"]["persist"] = persist_ms
+        stats["stages_ms"]["total"] = int((time.monotonic() - t0) * 1000)
+        if not dry_run:
+            # 轻量补记：persist_ms / total 在 commit 后才知道
+            self.store.conn.execute(
+                "UPDATE scans SET stats=? WHERE scan_id=?",
+                (json.dumps(stats, ensure_ascii=False), scan_id),
+            )
 
         return ScanResult(
             scan_id=scan_id,

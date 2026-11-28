@@ -257,6 +257,9 @@ class Store:
             ).fetchone()[0]
         c["units"] = sum(c[f"units_{l}"] for l in ("doc", "section", "paragraph"))
         c["products"] = self.conn.execute("SELECT COUNT(*) FROM products").fetchone()[0]
+        c["assignments"] = self.conn.execute(
+            "SELECT COUNT(*) FROM assignments"
+        ).fetchone()[0]
         c["scans"] = self.conn.execute("SELECT COUNT(*) FROM scans").fetchone()[0]
         return c
 
@@ -286,8 +289,18 @@ class Store:
         deleted_paths: list[str],
         snapshot_units: dict | None = None,
         backfill: bool = False,
+        product_rows: list[dict] | None = None,
+        product_deletes: list[str] | None = None,
+        assignment_rows: list[dict] | None = None,
+        meta_updates: dict[str, str] | None = None,
+        dependency_rows: list[tuple[str, str, str]] | None = None,
+        dependency_deletes: list[str] | None = None,
     ) -> None:
-        """单事务落盘：units + files + scans + changes（+ v2 回填）。"""
+        """单事务落盘：units + files + scans + changes + 派生产物 staged writes。
+
+        staged writes（M2+）：products/assignments/dependencies/meta 与本轮
+        units 变更同事务提交 —— 要么整轮生效，要么整轮无痕。
+        """
         conn = self.conn
         conn.execute("BEGIN IMMEDIATE")
         try:
@@ -386,7 +399,46 @@ class Store:
                 conn.execute("DELETE FROM meta WHERE key='content_backfill'")
                 conn.execute("INSERT INTO units_fts(units_fts) VALUES('rebuild')")
 
-            # 5) 文件快照
+            # 5) 派生产物 staged writes（M2/M3：与 units 变更同事务）
+            for did in product_deletes or []:
+                conn.execute("DELETE FROM products WHERE derived_id=?", (did,))
+            for pr in product_rows or []:
+                conn.execute(
+                    "INSERT OR REPLACE INTO products (derived_id, kind, target,"
+                    " derived_hash, payload, provider, prompt_version, model,"
+                    " tokens_in, tokens_out, degraded, created_at)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        pr["derived_id"], pr["kind"], pr["target"],
+                        pr["derived_hash"], pr["payload"], pr.get("provider"),
+                        pr.get("prompt_version"), pr.get("model"),
+                        pr.get("tokens_in"), pr.get("tokens_out"),
+                        pr.get("degraded", 0), pr["created_at"],
+                    ),
+                )
+            for ar in assignment_rows or []:
+                conn.execute(
+                    "INSERT OR REPLACE INTO assignments (unit_id, bucket, method,"
+                    " source_hash, updated_at) VALUES (?,?,?,?,?)",
+                    (
+                        ar["unit_id"], ar["bucket"], ar["method"],
+                        ar["source_hash"], ar["updated_at"],
+                    ),
+                )
+            for did in dependency_deletes or []:
+                conn.execute("DELETE FROM dependencies WHERE derived_id=?", (did,))
+            for derived_id, upstream_id, upstream_hash in dependency_rows or []:
+                conn.execute(
+                    "INSERT OR REPLACE INTO dependencies"
+                    " (derived_id, upstream_id, upstream_hash) VALUES (?,?,?)",
+                    (derived_id, upstream_id, upstream_hash),
+                )
+            for k, v in (meta_updates or {}).items():
+                conn.execute(
+                    "INSERT OR REPLACE INTO meta (key, value) VALUES (?,?)", (k, v)
+                )
+
+            # 6) 文件快照
             for fp in deleted_paths:
                 conn.execute("DELETE FROM files WHERE relpath=?", (fp,))
             for fr in file_rows:
@@ -399,7 +451,7 @@ class Store:
                     (fr.relpath, fr.mtime_ns, fr.size, fr.content_hash, ts),
                 )
 
-            # 6) 扫描流水 + 变更明细
+            # 7) 扫描流水 + 变更明细
             conn.execute(
                 "INSERT INTO scans (scan_id, trigger, started_at, finished_at, status, stats)"
                 " VALUES (?,?,?,?,?,?)",

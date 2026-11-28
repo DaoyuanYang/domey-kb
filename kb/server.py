@@ -146,6 +146,8 @@ class KBServer:
                 return self._api_report(h, query)
             if path == "/api/scans":
                 return self._api_scans(h, query)
+            if path == "/api/buckets":
+                return self._api_buckets(h)
             raise KBError("not_found", f"未知端点 {path}", 404)
         if method == "POST":
             if path == "/api/scan":
@@ -302,6 +304,34 @@ class KBServer:
             if row is None:
                 raise KBError("unit_not_found", "单元不存在", 404)
             unit = dict(row)
+            # 摘要产物 + 桶归属（M2）
+            summary = None
+            prow = store.conn.execute(
+                "SELECT payload, provider, prompt_version, model, degraded,"
+                " tokens_in, tokens_out FROM products"
+                " WHERE derived_id=? AND kind='summary'",
+                (f"summary:unit:{row['unit_id']}",),
+            ).fetchone()
+            if prow is not None:
+                try:
+                    payload = json.loads(prow["payload"])
+                except json.JSONDecodeError:
+                    payload = {}
+                summary = {
+                    "summary": payload.get("summary", ""),
+                    "tags": payload.get("tags", []),
+                    "method": prow["provider"],
+                    "prompt_version": prow["prompt_version"],
+                    "model": prow["model"],
+                    "degraded": bool(prow["degraded"]),
+                    "tokens_in": prow["tokens_in"],
+                    "tokens_out": prow["tokens_out"],
+                }
+            arow = store.conn.execute(
+                "SELECT bucket, method, updated_at FROM assignments WHERE unit_id=?",
+                (row["unit_id"],),
+            ).fetchone()
+            assignment = dict(arow) if arow is not None else None
             # 面包屑：沿 parent_id 上溯
             breadcrumb = []
             cursor = row
@@ -332,9 +362,57 @@ class KBServer:
             ).fetchall()
         self._send_json(h, {
             "unit": unit,
+            "summary": summary,
+            "assignment": assignment,
             "breadcrumb": breadcrumb,
             "children": [dict(c) for c in children],
         })
+
+    def _api_buckets(self, h) -> None:
+        """桶视图（M2 归属 + M3 digest）。digest 未生成时为 null。"""
+        with self.open_store() as store:
+            rows = store.conn.execute(
+                """
+                SELECT a.bucket AS bucket,
+                       COUNT(*) AS doc_count,
+                       SUM(CASE WHEN a.method='llm' THEN 1 ELSE 0 END) AS n_llm
+                FROM assignments a
+                JOIN units u ON u.unit_id = a.unit_id
+                WHERE u.level='doc'
+                GROUP BY a.bucket
+                ORDER BY doc_count DESC, a.bucket
+                """
+            ).fetchall()
+            items = []
+            for r in rows:
+                members = store.conn.execute(
+                    """
+                    SELECT u.relpath AS relpath, u.heading AS heading
+                    FROM assignments a JOIN units u ON u.unit_id = a.unit_id
+                    WHERE a.bucket=? AND u.level='doc'
+                    ORDER BY u.relpath
+                    """,
+                    (r["bucket"],),
+                ).fetchall()
+                digest = None
+                drow = store.conn.execute(
+                    "SELECT payload FROM products WHERE kind='digest' AND target=?",
+                    (r["bucket"],),
+                ).fetchone()
+                if drow is not None:
+                    try:
+                        digest = json.loads(drow["payload"])
+                    except json.JSONDecodeError:
+                        digest = None
+                items.append({
+                    "bucket": r["bucket"],
+                    "doc_count": r["doc_count"],
+                    "method": "llm" if r["n_llm"] == r["doc_count"] else
+                              ("rule" if r["n_llm"] == 0 else "mixed"),
+                    "digest": digest,
+                    "members": [dict(m) for m in members],
+                })
+        self._send_json(h, {"items": items})
 
     def _api_search(self, h, query) -> None:
         q = _str(query, "q", "")
@@ -399,7 +477,7 @@ class KBServer:
                 store.ensure_schema()
                 cfg = load_config(self.root)
                 try:
-                    result = Pipeline(self.root, cfg, store).run(
+                    result = Pipeline(self.root, cfg, store, llm=self.llm).run(
                         trigger="manual", deep=deep
                     )
                 except RuntimeError as e:
