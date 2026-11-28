@@ -4,7 +4,7 @@
     {
       "name": "kb-serve",
       "runtimeExecutable": "uv",
-      "runtimeArgs": ["run", "kb", "serve", "--port", "8766"],
+      "runtimeArgs": ["run", "kb", "-r", "demo", "serve", "--port", "8766"],
       "port": 8766
     }
   ]

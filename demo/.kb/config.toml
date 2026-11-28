@@ -1,0 +1,21 @@
+# domey 演示知识库配置（虚构语料，仅用于产品演示）
+[kb]
+"include" = ["*.md", "*.markdown"]
+"exclude_segments" = [".kb", ".remember", ".git"]
+max_file_bytes = 2097152
+"levels" = ["doc", "section", "paragraph"]
+
+[llm]
+provider = "anthropic"
+model = "claude-opus-5-5"
+max_tokens_per_scan = 200000
+
+[drift]
+rehash_threshold = 0.2
+auto_rehash = false
+
+[buckets]
+"产品设计" = ["需求", "PRD", "用户反馈", "竞品", "定价", "版本", "功能", "看板"]
+"工程运维" = ["架构", "部署", "故障", "告警", "API", "延迟", "监控", "代码", "租户"]
+"增长运营" = ["增长", "实验", "渠道", "内容", "续约", "客户成功", "转化", "留存"]
+"规范制度" = ["规范", "安全", "入职", "制度", "评审", "分级", "检查"]

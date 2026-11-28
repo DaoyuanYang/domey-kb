@@ -260,9 +260,9 @@ domey知识库/
 ├── pyproject.toml         # name=domey-kb; scripts: kb
 ├── kb/                    # 源码包（模块职责见 §2 表）
 │   └── llm/base.py        # M1: 仅协议
-├── tests/                 # pytest：55 个测试（hasher/chunker/store/diff/pipeline/cli）
-├── notes/                 # 演示用 md（E2E 验收数据）
-└── .kb/                   # 运行时：index.db、config.toml、scan.lock（可删）
+├── tests/                 # pytest：hasher/chunker/store/diff/pipeline/cli/rebuild
+├── demo/                  # 虚构演示语料 20 篇（产品/工程/运营/规范）+ .kb/config.toml
+└── demo/.kb/              # 演示库运行时：index.db、scan.lock（可删，config.toml 入库）
 ```
 
 ## 11. 里程碑状态
